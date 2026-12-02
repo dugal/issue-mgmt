@@ -11,8 +11,8 @@
   "schema": 2,
   "totals": {
     "flag_names": 62,
-    "flag_registrations": 225,
-    "verbs": 28
+    "flag_registrations": 229,
+    "verbs": 29
   },
   "verbs": [
     {
@@ -1712,6 +1712,111 @@
       "tier": "tier1",
       "verb": "cancel",
       "verb_class": "mutating"
+    },
+    {
+      "flags": [
+        {
+          "action": "help",
+          "choices": null,
+          "const": null,
+          "default": null,
+          "default_suppressed": true,
+          "dest": "help",
+          "hidden": false,
+          "metavar": null,
+          "mutex_group": null,
+          "name": "--help",
+          "names": [
+            "-h",
+            "--help"
+          ],
+          "nargs": 0,
+          "source": "local",
+          "synonym_of": null,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "const": true,
+          "default": null,
+          "default_suppressed": false,
+          "dest": "json_mode",
+          "hidden": false,
+          "metavar": "FIELDS",
+          "mutex_group": null,
+          "name": "--json",
+          "names": [
+            "--json"
+          ],
+          "nargs": "?",
+          "source": "common.add_json_field_flag",
+          "synonym_of": null,
+          "type": null
+        },
+        {
+          "action": "store",
+          "choices": null,
+          "const": null,
+          "default": null,
+          "default_suppressed": false,
+          "dest": "store",
+          "hidden": false,
+          "metavar": "ROOT",
+          "mutex_group": null,
+          "name": "--store",
+          "names": [
+            "--store"
+          ],
+          "nargs": null,
+          "source": "common.add_store_flag",
+          "synonym_of": null,
+          "type": null
+        },
+        {
+          "action": "version",
+          "choices": null,
+          "const": null,
+          "default": null,
+          "default_suppressed": true,
+          "dest": "version",
+          "hidden": false,
+          "metavar": null,
+          "mutex_group": null,
+          "name": "--version",
+          "names": [
+            "--version"
+          ],
+          "nargs": 0,
+          "source": "common.add_version_flag",
+          "synonym_of": null,
+          "type": null
+        }
+      ],
+      "generation_fields": [],
+      "module": "cli.capabilities",
+      "mutually_exclusive_groups": [],
+      "parser": {
+        "add_help": true,
+        "kind": "argparse",
+        "passthrough": false
+      },
+      "path": "issue capabilities",
+      "positionals": [],
+      "prog": {
+        "declared": [
+          "issue capabilities"
+        ],
+        "dispatcher": "issue capabilities",
+        "message_prefixes": [],
+        "usage_names": []
+      },
+      "record_fields": [],
+      "store": "flag",
+      "structured_errors": "converted",
+      "tier": "tier1",
+      "verb": "capabilities",
+      "verb_class": "enumeration-read"
     },
     {
       "flags": [

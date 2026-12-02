@@ -640,7 +640,9 @@ class IssueActivityTests(unittest.TestCase):
         d = a.to_dict()
         self.assertEqual(d["id"], "IM-030")
         self.assertEqual(d["prefix"], "IM")
-        self.assertEqual(d["file"], "IM/IM-030.md")
+        # IM-305: the row carries no file path; the wrapper's `store`
+        # plus the id locate it.
+        self.assertNotIn("file", d)
         self.assertEqual(d["commit_count"], 3)
         self.assertEqual(d["latest"]["sha"], "abc123")
         self.assertEqual(d["latest"]["subject"], "feat: IM-030")

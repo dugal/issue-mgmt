@@ -107,7 +107,6 @@ class IssueActivity:
         return {
             "id": self.issue_id,
             "prefix": self.prefix,
-            "file": self.file,
             "commit_count": self.commit_count,
             "latest": self.latest.to_dict(),
         }

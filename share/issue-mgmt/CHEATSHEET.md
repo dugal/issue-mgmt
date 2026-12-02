@@ -80,7 +80,7 @@ Two ergonomics landed alongside this sheet. Confirm the exact behavior with
   jq yourself when you need nested selection.
   ```
   issue list --prefix IM --json id,title,status
-  issue show IM-050 IM-051 --json id,file
+  issue show IM-050 IM-051 --json id,store
   ```
 
 ---
@@ -145,7 +145,7 @@ its `/issue-*` Claude Code skill (or a note that it ships without one).
 ### show -- print an issue as it is on disk
 - Replaces: `cat`-ing the file, or `sed`-ing out one section.
 - Example: `issue show IM-079 --section Design`
-- Example: `issue show IM-050 IM-051 --json id,file`
+- Example: `issue show IM-050 IM-051 --json id,store`
 - Skill: `/issue-show`
 
 ### search -- body + frontmatter search
@@ -169,6 +169,15 @@ its `/issue-*` Claude Code skill (or a note that it ships without one).
 - Answers "what can I claim". For "why can I not claim X", add `--filtered all`
   (off by default, and never bounded by `--limit`).
 - Skill: none directly -- `/issue-start` consumes it opportunistically.
+
+### capabilities -- what this repo's backend enforces
+- Replaces: learning from a refusal that a backend cannot do something.
+- Example: `issue capabilities --json capability,strength`
+- Each named capability is `enforced`, `advisory` (the verb runs best-effort
+  and lists the capability under `advisory` in its `--json` output), or
+  `unsupported` (the verb exits 1 with `reason=capability-unsupported`). The
+  local store declares every capability enforced.
+- Skill: none (read-only discovery read).
 
 ---
 

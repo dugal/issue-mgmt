@@ -97,6 +97,7 @@ RECIPES = {
     "issue search": ((READ, ["search", "probe", "--json"]),),
     "issue index": ((READ, ["index", "--json"]),),
     "issue ready": ((READ, ["ready", "--json"]),),
+    "issue capabilities": ((READ, ["capabilities", "--json"]),),
     "issue history show": ((READ, ["history", "show", "PRB-001", "--json"]),),
     "issue history search": ((READ, ["history", "search", "probe", "--json"]),),
     "issue history at": ((READ, ["history", "at", "PRB-001", "--at", "HEAD",

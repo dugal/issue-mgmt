@@ -25,10 +25,16 @@ install via `issue-mgmt` or one of its dependents.
 ## Concurrency baseline (P2)
 
 Multiple Claude Code sessions, humans, and future autonomous agents will
-operate semi-parallel against this store. Conflicting writers to the
-same issue are expected, not exceptional, so every mutating tool that
-ships with `issue-mgmt` applies the three-layer concurrency model
-described in [LAYOUT.md](LAYOUT.md): atomic rename, per-record advisory
-lock, and optimistic mtime/sha verification. The CLI surfaces conflicts
-as the `concurrent-edit` structured error (exit code 3); callers retry
-once against fresh state.
+operate semi-parallel against shared issue state. Conflicting writers to
+the same issue are expected, not exceptional. Every backend writes with
+the strongest precondition it can provide and declares that strength;
+the CLI never reports a guarantee the backend cannot give. This store is
+the local backend, which provides the full set and which no
+configuration may weaken: every mutating tool that ships with
+`issue-mgmt` applies the three-layer concurrency model described in
+[LAYOUT.md](LAYOUT.md) -- atomic rename, per-record advisory lock, and
+optimistic mtime/sha verification -- and surfaces conflicts as the
+`concurrent-edit` structured error (exit code 3); callers retry once
+against fresh state. A backend whose API has no conditional write
+declares the capability advisory, and callers are told so on every
+affected result. `issue capabilities` prints what a backend declares.

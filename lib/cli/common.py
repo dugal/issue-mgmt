@@ -23,7 +23,7 @@ import storeresolve  # noqa: E402
 
 # Single source of the consolidated CLI version. `stamp-version` rewrites
 # this line at release time (directory-wide scan; see docs/releases.md).
-VERSION = "v3.7.0"
+VERSION = "v3.8.0"
 
 # <PREFIX>-NNN, prefix ^[A-Z][A-Z0-9]{1,7}$. Aliased to the single shared
 # grammar in lib/idresolve.py -- do not re-derive it here.
@@ -44,7 +44,8 @@ def add_store_flag(p: argparse.ArgumentParser) -> None:
         default=None,
         metavar="ROOT",
         help="Store root override (precedence: --store -> ISSUE_STORE_ROOT "
-        "-> .migrated-to-store sentinel -> legacy .issues/).",
+        "-> .issues/.backend descriptor -> .migrated-to-store sentinel "
+        "-> legacy .issues/).",
     )
 
 
@@ -184,30 +185,60 @@ def add_no_reindex_flag(p: argparse.ArgumentParser) -> None:
 # --- Store-root resolution (parity with the flat binaries) -----------------
 
 
-def find_project_anchor() -> Path:
-    """Nearest ``.issues/`` walking up from cwd, else an env/cwd fallback.
-
-    Byte-identical to the resolution the flat binaries used; carried here
-    so every verb resolves the anchor the same way.
-    """
-    cwd = Path.cwd().resolve()
-    for d in [cwd, *cwd.parents]:
-        if (d / ".issues").is_dir():
-            return d / ".issues"
-    workspace = os.environ.get("ISSUE_MGMT_ROOT")
-    if workspace:
-        return Path(workspace) / ".issues"
-    return cwd / ".issues"
-
-
 def resolve_store_root(anchor: Path, cli_store):
     """Resolve the store root, or None for legacy mode.
 
-    Precedence: --store -> ISSUE_STORE_ROOT -> .migrated-to-store sentinel
-    -> None (legacy .issues/ mode). Thin alias over the one shared chain in
+    Precedence: --store -> ISSUE_STORE_ROOT -> .backend descriptor ->
+    .migrated-to-store sentinel -> None (legacy .issues/ mode). Thin alias over the one shared chain in
     ``storeresolve`` (IM-280).
     """
     return storeresolve.resolve_store_root(anchor, cli_store)
+
+
+def open_backend(cli_store=None):
+    """The storage backend for this invocation (``lib/backend.py``).
+
+    Every verb outside the local-only admin set reaches issues through
+    the object this returns, never through a store path of its own.
+    """
+    import backend  # noqa: E402  (lazy: keeps common.py import-cheap)
+
+    return backend.open_backend(None, cli_store)
+
+
+# Appended to the epilog of every verb that can need a named capability,
+# so the refusal and the `advisory` key read the same on each of them.
+CAPABILITY_EPILOG = """
+Backend capabilities (see `issue capabilities`): when this repo's backend
+declares a capability this invocation needs as unsupported, the verb
+refuses before any read or write -- exit 1,
+error=precondition-failed reason=capability-unsupported, naming
+capability= and backend=. Under --json the document carries `advisory`:
+the needed capabilities the backend provides only best-effort ([] on the
+local store, which enforces every capability).
+"""
+
+
+def require_capabilities(be, needs, *, prog, json_mode=False):
+    """Hold the backend to the capabilities this invocation needs.
+
+    Returns ``(advisory, rc)``. ``rc`` is an exit code when the backend
+    declares a needed capability unsupported -- the branchable
+    `reason=capability-unsupported` payload has been emitted and the
+    caller returns ``rc`` unchanged, before any read or write. Otherwise
+    ``rc`` is None and ``advisory`` is the list of needed capabilities
+    the backend provides only best-effort, which the caller reports as
+    the ``advisory`` key of its ``--json`` document (IM-304). The table
+    and the rule both live in ``lib/backend.py``.
+    """
+    import backend  # noqa: E402  (lazy: keeps common.py import-cheap)
+    import errors  # noqa: E402
+
+    try:
+        return backend.check_capabilities(be, needs), None
+    except errors.CapabilityUnsupportedError as e:
+        emit_error(e, prog=prog, json_mode=json_mode)
+        return None, e.exit_code
 
 
 def emit_error(err, *, prog, json_mode=False):
@@ -265,11 +296,11 @@ def store_precondition_error(store_root):
         "issue store root does not exist or is not a directory "
         "(create it with `issue admin init-store`)",
         reason="store-unresolvable",
-        store=str(store_root),
+        store=storeresolve.store_display(store_root),
     )
 
 
-def require_store(store_root, *, prog, json_mode=False, legacy_anchor=None):
+def require_store(be, *, prog, json_mode=False, legacy_ok=False):
     """Refuse an unusable store; return an exit code, or None when OK.
 
     IM-253: an enumeration read exits 1 both for "matched nothing" (the
@@ -280,26 +311,24 @@ def require_store(store_root, *, prog, json_mode=False, legacy_anchor=None):
     Silence on both streams is the degenerate case of the non-branchable
     error `surface.structured-errors` forbids.
 
-    `legacy_anchor` is passed by the verbs that genuinely support legacy
-    `.issues/` mode (`list`, `search`): an existing anchor directory is a
-    usable corpus, so store_root None is not a failure there. Verbs that
-    are store-mode only pass no anchor. A nonexistent anchor is not a
-    corpus -- `find_project_anchor` falls back to `cwd/.issues` whether or
+    `be` is the invocation's backend. `legacy_ok` is passed by the verbs
+    that genuinely support legacy `.issues/` mode (`list`, `search`): an
+    existing anchor directory is a usable corpus, so having no store is
+    not a failure there. Verbs that are store-mode only leave it False. A
+    nonexistent anchor is not a
+    corpus -- `storeresolve.find_project_anchor` falls back to `cwd/.issues` whether or
     not it exists, which is what made the failure silent.
     """
     import errors  # noqa: E402  (lazy: keeps common.py import-cheap)
 
-    if store_root is not None and Path(store_root).is_dir():
+    if be.available(legacy_ok=legacy_ok):
         return None
-    if (store_root is None and legacy_anchor is not None
-            and Path(legacy_anchor).is_dir()):
-        return None
-    emit_error(store_precondition_error(store_root),
+    emit_error(store_precondition_error(be.store_root),
                prog=prog, json_mode=json_mode)
     return errors.EXIT_PRECONDITION
 
 
-def unknown_prefixes(prefixes, store_root, anchor):
+def unknown_prefixes(prefixes, be):
     """Prefixes among `prefixes` that the store does not have.
 
     IM-238: scoping to a prefix that names nothing in the store is an
@@ -309,7 +338,7 @@ def unknown_prefixes(prefixes, store_root, anchor):
     known set for the diagnostic. Store mode only: in legacy mode there
     is no registry to validate against, so the caller skips the check.
     """
-    known = idresolve._known_prefixes(store_root, anchor)
+    known = be.scopes()
     absent = sorted(
         p for p in (prefixes or ())
         if idresolve.resolve_prefix(p, known) is None
@@ -329,8 +358,7 @@ def prefix_scope_error(absent, known, *, prog):
     )
 
 
-def enforce_prefix_scope(prefixes, store_root, anchor, *, prog,
-                         json_mode=False):
+def enforce_prefix_scope(prefixes, be, *, prog, json_mode=False):
     """Refuse an absent `--prefix` scope; return exit 2, or None when OK.
 
     IM-238: one rule across every verb that takes `--prefix`. Legacy mode
@@ -338,9 +366,9 @@ def enforce_prefix_scope(prefixes, store_root, anchor, *, prog,
     """
     import errors  # noqa: E402  (lazy: keeps common.py import-cheap)
 
-    if store_root is None or not prefixes:
+    if be.legacy or not prefixes:
         return None
-    absent, known = unknown_prefixes(prefixes, store_root, anchor)
+    absent, known = unknown_prefixes(prefixes, be)
     if not absent:
         return None
     err = prefix_scope_error(absent, known, prog=prog)
@@ -348,7 +376,7 @@ def enforce_prefix_scope(prefixes, store_root, anchor, *, prog,
     return errors.EXIT_USAGE
 
 
-def resolve_prefix_scope(raw, store_root, anchor, *, prog, json_mode=False):
+def resolve_prefix_scope(raw, be, *, prog, json_mode=False):
     """Parse, validate, and canonicalize a `--prefix` scope. One rule.
 
     Returns `(prefixes, rc)`: `prefixes` is the canonicalized set, or None
@@ -398,19 +426,17 @@ def resolve_prefix_scope(raw, store_root, anchor, *, prog, json_mode=False):
             json_mode=json_mode,
         )
         return None, _errors.EXIT_USAGE
-    rc = enforce_prefix_scope(
-        prefixes, store_root, anchor, prog=prog, json_mode=json_mode)
+    rc = enforce_prefix_scope(prefixes, be, prog=prog, json_mode=json_mode)
     if rc is not None:
         return None, rc
 
     def _note(before, after):
         print(f"{prog}: resolved {before} -> {after}", file=sys.stderr)
 
-    return canonicalize_prefix_set(
-        prefixes, store_root, anchor, emit_note=_note), None
+    return canonicalize_prefix_set(prefixes, be, emit_note=_note), None
 
 
-def canonicalize_prefix_set(prefixes, store_root, anchor, *, emit_note=None):
+def canonicalize_prefix_set(prefixes, be, *, emit_note=None):
     """Case-fold each scoping prefix to its known canonical form.
 
     ``--prefix`` on the read verbs scopes by prefix directory;
@@ -423,7 +449,7 @@ def canonicalize_prefix_set(prefixes, store_root, anchor, *, emit_note=None):
     """
     if not prefixes:
         return prefixes
-    known = idresolve._known_prefixes(store_root, anchor)
+    known = be.scopes()
     out = set()
     for p in prefixes:
         resolved = idresolve.resolve_prefix(p, known)

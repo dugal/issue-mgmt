@@ -142,8 +142,9 @@ class RealTreeTests(unittest.TestCase):
         """
         sys.path.insert(0, str(REPO_ROOT / "lib"))
         from cli import common
+        import storeresolve
 
-        anchor = common.find_project_anchor()
+        anchor = storeresolve.find_project_anchor()
         store_root = common.resolve_store_root(anchor, None)
         if not store_root or not Path(store_root).is_dir():
             self.skipTest("no issue store resolved from this tree")

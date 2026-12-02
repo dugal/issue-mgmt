@@ -296,6 +296,7 @@ is lock-free.
 | `issue search` | Title + body text search; OR-within / AND-across frontmatter filters |
 | `issue list` | Filter-only enumeration (prefix / status / type; each filter takes a comma list or repeats, and mixing them unions) |
 | `issue index` | Grouped-by-status board |
+| `issue capabilities` | What this repo's backend guarantees: each capability (leases, dependency kinds, `blocked`, history, sections, conditional writes) and whether it is `enforced`, `advisory`, or `unsupported` |
 
 **`issue history` (read-only)**
 
@@ -354,6 +355,13 @@ object on stderr under `--json`. That includes argument errors, precondition
 failures, and even the parser's own refusals -- so a script or agent branches
 on the payload instead of scraping prose, on verbs it has never called before.
 
+A verb that needs a capability the repo's backend does not provide refuses
+rather than doing less: exit `1`, `reason=capability-unsupported`, naming the
+capability and the backend. A verb running on a capability the backend only
+provides best-effort succeeds and lists it in the `advisory` field of its
+`--json` output. On the local markdown store every capability is enforced, so
+`advisory` is always `[]`; `issue capabilities` shows the table.
+
 ### Projects are git repositories
 
 `issue admin init-project` registers a project under a prefix by deriving the
@@ -367,8 +375,12 @@ own; the project holds only the small routing pointers.)
 ### Where the store lives
 
 Store-aware tools resolve the store root in this order (highest precedence
-first): `--store ROOT` (where accepted), the `ISSUE_STORE_ROOT` env var, then a
-`<project>/.issues/.migrated-to-store` sentinel. No default path ships in the
+first): `--store ROOT` (where accepted), the `ISSUE_STORE_ROOT` env var, a
+`<project>/.issues/.backend` descriptor (one line, `fs:<path>` for the local
+store), then a `<project>/.issues/.migrated-to-store` sentinel. A malformed
+descriptor, or one naming a backend this build does not have, is refused
+(`reason=corrupt-backend-descriptor` / `reason=unknown-backend`) rather than
+falling through to the sentinel. No default path ships in the
 code, and no ordinary verb reads a config file. Exactly three admin verbs that
 cannot rely on that chain -- `init-project` and `migrate` (which run before the
 sentinel exists) and `snapshot` (designed for cron) -- additionally fall back

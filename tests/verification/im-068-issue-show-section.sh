@@ -247,7 +247,7 @@ echo "$JSON" | python3 -c "
 import json, sys
 d = json.load(sys.stdin)
 assert d['id'] == 'IM-001', d
-assert d['file'].endswith('IM-001.md'), d
+assert 'file' not in d, d  # IM-305: no local path in --json
 assert d['store'].endswith('store'), d
 assert 'frontmatter' in d and d['frontmatter']['id'] == 'IM-001', d
 assert d['full_text'] is not None and 'Summary body for IM-001' in d['full_text'], d

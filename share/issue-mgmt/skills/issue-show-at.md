@@ -38,7 +38,7 @@ issue history at <id> --at <ref-or-date> [--json]
 
 The CLI tries `git rev-parse --verify <at>^{commit}` first (matches SHAs, tags, branches, HEAD~N). On failure, for inputs that look date-like, it falls back to `git log -1 --format=%H --before=<at> HEAD` to resolve to the most recent commit at-or-before the date.
 
-Default output is the raw file contents on stdout (byte-for-byte as `git show <sha>:<rel-path>`). `--json` emits `{"id", "store", "file", "ref", "resolved_sha", "content"}`.
+Default output is the raw file contents on stdout (byte-for-byte as `git show <sha>:<rel-path>`). `--json` emits `{"id", "store", "ref", "resolved_sha", "content"}`; the issue is `<store>/<PREFIX>/<id>.md`.
 
 ## Error semantics (exit codes)
 

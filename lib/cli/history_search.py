@@ -83,6 +83,7 @@ Examples:
   issue history search "ISSUE_STORE_ROOT" --since 2026-04-01
   issue history search "concurrent-edit" --json sha,subject
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):
@@ -161,16 +162,19 @@ def run(args) -> int:
                 prog=PROG, json_mode=True)
             return errors.EXIT_USAGE
 
-    anchor = common.find_project_anchor()
-    store_root = common.resolve_store_root(anchor, args.store)
-    if store_root is None:
+    be = common.open_backend(args.store)
+    advisory, rc = common.require_capabilities(
+        be, ("history.search",), prog=PROG, json_mode=json_mode)
+    if rc is not None:
+        return rc
+    if be.legacy:
         common.emit_error(legacy_mode_error(args.term),
                           prog=PROG, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
-    store_root = store_root.expanduser().resolve()
-    if not store_root.is_dir():
-        common.emit_error(common.store_precondition_error(store_root),
+    store_root = be.resolved_store_root
+    if not be.available():
+        common.emit_error(common.store_precondition_error(be.store_root),
                           prog=PROG, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
@@ -180,7 +184,7 @@ def run(args) -> int:
     # diagnostic named a case-folded guess at the caller's argument rather
     # than the argument; the shared order names what was typed.
     scope, rc = common.resolve_prefix_scope(
-        args.prefix, store_root, anchor, prog=PROG,
+        args.prefix, be, prog=PROG,
         json_mode=jsonfields.json_enabled(args.json_mode),
     )
     if rc is not None:
@@ -188,10 +192,9 @@ def run(args) -> int:
     prefixes = sorted(scope) if scope else None
 
     try:
-        commits = history.git_pickaxe(
-            store_root,
+        commits = be.history_search(
             args.term,
-            prefixes=prefixes,
+            scopes=prefixes,
             since=args.since,
         )
     except history.HistoryError as e:
@@ -211,7 +214,8 @@ def run(args) -> int:
     if jsonfields.json_enabled(args.json_mode):
         payload = {
             "term": args.term,
-            "store": str(store_root),
+            "store": be.store_label(),
+            "advisory": advisory,
             "prefixes": prefixes,
             "since": args.since,
             "commits": jsonfields.project_list(
@@ -222,7 +226,7 @@ def run(args) -> int:
     else:
         if not commits:
             print(
-                f'{PROG}: no matches for "{args.term}" in {store_root}',
+                f'{PROG}: no matches for "{args.term}" in {be.store_label()}',
                 file=sys.stderr,
             )
         else:

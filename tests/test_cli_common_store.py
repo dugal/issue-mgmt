@@ -28,6 +28,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "lib"))
 
+import backend_local  # noqa: E402
 import errors  # noqa: E402
 from cli import common  # noqa: E402
 
@@ -38,11 +39,18 @@ class RequireStoreBase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
 
-    def call(self, store_root, **kw):
-        """Run require_store, returning (rc, stderr)."""
+    def call(self, store_root, legacy_anchor=None, **kw):
+        """Run require_store, returning (rc, stderr).
+
+        ``legacy_anchor`` stands for a verb that serves legacy mode: the
+        backend is built over that ``.issues/`` directory and the verb
+        passes ``legacy_ok``."""
+        be = backend_local.LocalBackend(store_root, legacy_anchor)
         buf = io.StringIO()
         with redirect_stderr(buf):
-            rc = common.require_store(store_root, prog="issue list", **kw)
+            rc = common.require_store(
+                be, prog="issue list",
+                legacy_ok=legacy_anchor is not None, **kw)
         return rc, buf.getvalue()
 
 

@@ -33,7 +33,7 @@ Public import path:
         ContractError, ConcurrentEdit, LostRaceError, StaleViewError,
         DependencyChangedError, NotClaimableError, LeaseExpiredError,
         IssueNotFoundError, DependencyCycleError, PreconditionError,
-        UsageError, NotFoundError,
+        UsageError, NotFoundError, CapabilityUnsupportedError,
     )
 
 `ConcurrentEdit` moved here from lib/concurrency.py; its
@@ -191,6 +191,33 @@ class DependencyCycleError(ContractError):
     def __init__(self, message="", *, cycle=None):
         super().__init__(message, reason="dependency-cycle", cycle=cycle)
         self.cycle = cycle
+
+
+class CapabilityUnsupportedError(ContractError):
+    """The verb needs a capability the backend declares unsupported.
+
+    IM-304: a backend declares a strength per named capability
+    (``lib/backend.py`` holds the table). A verb that needs one the
+    backend cannot provide refuses rather than emulate it. Maps to exit 1
+    (precondition-failed reason=capability-unsupported); the `capability`
+    and `backend` fields name what was needed and who lacks it, so a
+    caller branches without parsing prose. Retrying cannot help: the
+    recovery is a different verb, or the tracker's own interface. Raised
+    before any read or write.
+    """
+
+    exit_code = EXIT_PRECONDITION
+    error_class = "precondition-failed"
+
+    def __init__(self, message="", *, capability=None, backend=None):
+        super().__init__(
+            message or (
+                f"the {backend} backend does not support {capability}; "
+                "see `issue capabilities`"),
+            reason="capability-unsupported", capability=capability,
+            backend=backend)
+        self.capability = capability
+        self.backend = backend
 
 
 class StoreIntegrityError(ContractError):

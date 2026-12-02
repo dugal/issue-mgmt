@@ -51,6 +51,7 @@ Examples:
   issue complete IM-024 --summary "all acceptance checks passed"
   issue complete IM-024 --claim-generation 8 --json
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):

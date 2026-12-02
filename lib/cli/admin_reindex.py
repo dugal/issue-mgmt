@@ -16,6 +16,7 @@ from pathlib import Path
 
 import errors  # noqa: E402  (lib/ is on sys.path via the entrypoint)
 import reindex_core  # noqa: E402
+import storeresolve  # noqa: E402  (IM-301: the one anchor finder)
 
 from . import common
 
@@ -240,7 +241,7 @@ def run(args) -> int:
         return 0
 
     # No arg: prefer store mode when detectable.
-    anchor = common.find_project_anchor()
+    anchor = storeresolve.find_project_anchor()
     store_root = common.resolve_store_root(anchor, args.store)
     if store_root is not None:
         store_root = store_root.expanduser()

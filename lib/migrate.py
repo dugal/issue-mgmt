@@ -60,6 +60,7 @@ from typing import Dict, List, Optional, Tuple
 import concurrency
 import errors  # type: ignore  # noqa: E402
 import idresolve  # type: ignore  # noqa: E402
+import storeresolve  # type: ignore  # noqa: E402
 import validate  # type: ignore  # noqa: E402
 
 
@@ -93,20 +94,38 @@ def compute_sentinel_store_path(store_root) -> Path:
     underlying mount disappears or maps differently on another machine.
     Reused by `init-issue-project` so the rule lives in one place.
     """
-    return Path(store_root).expanduser().absolute()
+    return Path(storeresolve.store_display(store_root))
 
 
 class MigrationError(Exception):
     """Pre-flight failure that aborts the migration before any writes."""
 
 
-class AlreadyMigrated(Exception):
-    """Sentinel already present. Carries the sentinel path for messaging."""
+# The two project-local routing files that mark a project as migrated,
+# as named in ``AlreadyMigrated.routed_by`` and the CLI's report.
+ROUTED_BY_DESCRIPTOR = "descriptor"
+ROUTED_BY_SENTINEL = "sentinel"
 
-    def __init__(self, sentinel_path: Path, content: str):
-        super().__init__(f"already migrated; sentinel at {sentinel_path}")
+
+class AlreadyMigrated(Exception):
+    """Project already routed to a store. Carries the routing file for messaging.
+
+    ``routed_by`` is ``"sentinel"`` (``.migrated-to-store``) or
+    ``"descriptor"`` (``.backend``, IM-309). ``sentinel_path`` keeps its
+    historical name and holds whichever routing file was found;
+    ``routing_path`` is the same path under a neutral name.
+    """
+
+    def __init__(self, sentinel_path: Path, content: str,
+                 routed_by: str = ROUTED_BY_SENTINEL):
+        label = ("backend descriptor" if routed_by == ROUTED_BY_DESCRIPTOR
+                 else "sentinel")
+        super().__init__(f"already migrated; {label} at {sentinel_path}")
         self.sentinel_path = sentinel_path
+        self.routing_path = sentinel_path
         self.content = content
+        self.routed_by = routed_by
+        self.label = label
 
 
 @dataclass(frozen=True)
@@ -232,8 +251,37 @@ class MigrationResult:
         }
 
 
+def project_routing(anchor: Path) -> Optional[AlreadyMigrated]:
+    """The routing file that marks ``anchor`` as migrated, or None.
+
+    A project is migrated when it carries either project-local routing
+    file the store-resolution chain reads (IM-309): the ``.backend``
+    descriptor or the ``.migrated-to-store`` sentinel. The descriptor is
+    checked first and, when present, decides alone -- the same order
+    ``storeresolve.project_store_root`` uses. The descriptor is validated
+    through ``storeresolve.descriptor_store_root``, so an empty, malformed,
+    or unknown-scheme descriptor raises ``errors.PreconditionError``
+    (``corrupt-backend-descriptor`` / ``unknown-backend``, exit 1) exactly
+    as resolution refuses it -- never read as "unmigrated", which would
+    copy a routed project's corpus into a store a second time. The
+    sentinel keeps its historical rule: present means migrated.
+    """
+    anchor = Path(anchor)
+    descriptor = anchor / storeresolve.DESCRIPTOR_NAME
+    if descriptor.is_file():
+        storeresolve.descriptor_store_root(descriptor)  # refuses corrupt state
+        scheme, locator = storeresolve.read_backend_descriptor(descriptor)
+        return AlreadyMigrated(descriptor, f"{scheme}:{locator}",
+                               routed_by=ROUTED_BY_DESCRIPTOR)
+    sentinel = anchor / SENTINEL_NAME
+    if sentinel.is_file():
+        return AlreadyMigrated(sentinel,
+                               sentinel.read_text(encoding="utf-8").strip())
+    return None
+
+
 def is_migrated(anchor: Path) -> bool:
-    return (Path(anchor) / SENTINEL_NAME).is_file()
+    return project_routing(anchor) is not None
 
 
 def read_sentinel(anchor: Path) -> str:
@@ -305,7 +353,10 @@ def plan_migration(
     Does not touch the store. Raises MigrationError for unrecoverable
     pre-flight failures (no .issues/ dir, no prefix derivable, prefix
     mismatch between .prefix and registry, etc.). Raises AlreadyMigrated
-    when the sentinel is present.
+    when the project already carries a routing file (the ``.backend``
+    descriptor or the sentinel; see ``project_routing``), and
+    ``errors.PreconditionError`` when the descriptor is corrupt or names
+    an unknown backend.
 
     `canonical_template_path` is the Homebrew/dev generic ISSUE-TEMPLATE.md
     used as the de-dup comparand when `<store>/ISSUE-TEMPLATE.md` is absent.
@@ -327,8 +378,9 @@ def plan_migration(
         )
 
     sentinel_path = anchor / SENTINEL_NAME
-    if sentinel_path.is_file():
-        raise AlreadyMigrated(sentinel_path, sentinel_path.read_text(encoding="utf-8").strip())
+    routed = project_routing(anchor)
+    if routed is not None:
+        raise routed
 
     if not store_root.is_dir():
         raise MigrationError(

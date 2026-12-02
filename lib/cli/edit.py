@@ -27,15 +27,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
-from pathlib import Path
 
-import concurrency  # noqa: E402  (lib/ is on sys.path via the entrypoint)
+import backend  # noqa: E402  (lib/ is on sys.path via the entrypoint)
 import editcore as _ei  # noqa: E402  -- the relocated edit-issue data path
 import errors  # noqa: E402
-import idresolve  # noqa: E402
-import reindex as _reindex  # noqa: E402
 
 from . import common
 
@@ -103,6 +99,7 @@ Examples:
   issue edit IM-102 --add-dep parent-child:IM-101 --dep-note "spun out"
   issue edit IM-102 --remove-dep blocks:IM-100
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 # Flags hidden from the front-page help (design 5.6). Functional, not removed.
 _TRIMMED = {
@@ -173,7 +170,7 @@ def register(subparsers):
                    dest="claim_generation", help=argparse.SUPPRESS)
     common.add_json_flag(p)
     p.add_argument("--no-reindex", action="store_true")
-    common.add_lock_timeout_flag(p, default=concurrency.DEFAULT_LOCK_TIMEOUT)
+    common.add_lock_timeout_flag(p, default=backend.DEFAULT_LOCK_TIMEOUT)
     common.add_store_flag(p)
     common.add_version_flag(p)
     common.structured_parser_errors(p)
@@ -182,9 +179,9 @@ def register(subparsers):
 
 
 def _store_commit_error(e):
-    """Wrap concurrency.StoreCommitError into the branchable payload (IM-260).
+    """Wrap the backend's CommitError into the branchable payload (IM-260).
 
-    The shared concurrency module predates the ContractError hierarchy;
+    The store commit error predates the ContractError hierarchy;
     the verbs own the conversion. The message keeps the `store commit
     failed:` lead so existing greps match inside `detail=`.
     """
@@ -197,23 +194,6 @@ def _store_commit_error(e):
     return errors.PreconditionError(
         f"store commit failed: {detail}",
         reason="store-commit-failed", recovery=recovery,
-    )
-
-
-def _resolve_paths(issue_id, cli_store, *, emit_note=None):
-    """ResolveResult, honoring --store first.
-
-    Store-root precedence (``--store`` -> ``ISSUE_STORE_ROOT`` -> sentinel)
-    goes through the shared ``storeresolve`` chain via ``editcore``;
-    id/prefix canonicalization + the path build go through
-    ``idresolve``, so the returned ``lock_path`` is always built
-    from the canonical stem (P2). Raises ValueError on a malformed id and
-    ``errors.StoreIntegrityError`` (exit 1) on a D2 collision.
-    """
-    anchor = _ei.find_project_anchor()
-    store_root = _ei.resolve_store_root(anchor, cli_store)
-    return idresolve.resolve_issue_paths(
-        issue_id, store_root, anchor, emit_note=emit_note
     )
 
 
@@ -312,8 +292,21 @@ def run(args) -> int:
     def _note(before, after):
         print(f"{PROG}: resolved {before} -> {after}", file=sys.stderr)
 
+    be = common.open_backend(args.store)
+    needs = {"write.conditional"}
+    if section_actions:
+        needs.add("body.sections")
+    needs.update(backend.dep_capability(a[2]) for a in dep_actions if a[2])
+    if args.if_unchanged_since is not None:
+        needs.add("history.at")
+    if args.claim_generation is not None:
+        needs.add("claim.lease")
+    advisory, rc = common.require_capabilities(
+        be, needs, prog=PROG, json_mode=args.json_mode)
+    if rc is not None:
+        return rc
     try:
-        _rr = _resolve_paths(args.issue_id, args.store, emit_note=_note)
+        resolved = be.resolve(args.issue_id, emit_note=_note)
     except ValueError as e:
         common.emit_error(
             errors.UsageError(str(e), reason="invalid-id",
@@ -323,13 +316,10 @@ def run(args) -> int:
     except errors.StoreIntegrityError as e:
         common.emit_error(e, prog=PROG, json_mode=args.json_mode)
         return e.exit_code
-    issue_file = _rr.issue_file
-    lock_path = _rr.lock_path
-    store_root = _rr.store_root
-    anchor = _rr.anchor
-    canonical_id = _rr.canonical_id
+    issue_file = resolved.locator
+    canonical_id = resolved.id
 
-    if args.if_unchanged_since is not None and store_root is None:
+    if args.if_unchanged_since is not None and be.legacy:
         common.emit_error(
             errors.UsageError(
                 "--if-unchanged-since requires store mode "
@@ -338,58 +328,30 @@ def run(args) -> int:
             prog=PROG, json_mode=args.json_mode)
         return 2
 
-    if not issue_file.exists():
+    if not resolved.exists:
         common.emit_error(
             errors.NotFoundError(f"issue file not found: {issue_file}",
-                                 id=canonical_id, file=str(issue_file)),
+                                 id=canonical_id, store=be.store_label()),
             prog=PROG, json_mode=args.json_mode)
         return 1
 
-    autocommit_enabled = (
-        store_root is not None
-        and not os.environ.get("ISSUE_MGMT_NO_AUTOCOMMIT")
-    )
-    commit_paths = None
-    commit_message = None
-    if autocommit_enabled:
-        prefix = _rr.prefix
-        store_resolved = store_root.resolve()
-        commit_paths = [
-            issue_file.resolve().relative_to(store_resolved),
-            Path(prefix) / "INDEX.md",
-            Path("INDEX.md"),
-        ]
-        commit_message = f"edit {canonical_id}"
-
-    reindex_fn = None
-    in_mutation_reindex_ran = [False]
-    if not args.no_reindex:
-        def reindex_fn(*, suppress_commit=False):
-            in_mutation_reindex_ran[0] = True
-            _reindex.reindex_after_mutation(
-                store_root, anchor,
-                suppress_commit=suppress_commit,
-                to_stderr=args.json_mode,
-            )
-
     try:
         summary = _ei.apply_edits(
-            issue_file,
-            lock_path,
+            be,
+            canonical_id,
             sets,
             section_actions,
             args.lock_timeout,
-            store_root=store_root,
-            commit_paths=commit_paths,
-            commit_message=commit_message,
-            reindex_fn=reindex_fn,
+            message=f"edit {canonical_id}",
+            reindex=not args.no_reindex,
+            notices_to_stderr=args.json_mode,
             if_unchanged_since=args.if_unchanged_since,
             if_unchanged_since_section=if_unchanged_since_section,
             caller_generation=args.claim_generation,
             dep_actions=dep_actions,
             replace_body=replace_body,
         )
-    except concurrency.StoreCommitError as e:
+    except backend.CommitError as e:
         common.emit_error(_store_commit_error(e), prog=PROG,
                           json_mode=args.json_mode)
         return errors.EXIT_PRECONDITION
@@ -427,13 +389,10 @@ def run(args) -> int:
 
     if args.json_mode:
         json.dump(
-            {"file": str(issue_file), "id": canonical_id, "changes": summary},
+            {"id": canonical_id, "store": be.store_label(),
+             "advisory": advisory, "changes": summary},
             sys.stdout, indent=2, sort_keys=False,
         )
         sys.stdout.write("\n")
-
-    if not args.no_reindex and not in_mutation_reindex_ran[0]:
-        _reindex.reindex_after_mutation(store_root, anchor,
-                                        to_stderr=args.json_mode)
 
     return 0

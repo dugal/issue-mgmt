@@ -13,10 +13,9 @@ from __future__ import annotations
 import json
 import sys
 
-import errors  # noqa: E402  (lib/ is on sys.path via the entrypoint)
+import backend  # noqa: E402  (lib/ is on sys.path via the entrypoint)
+import errors  # noqa: E402
 import frontmatter  # noqa: E402
-
-import editcore
 
 
 def cmd_list(args):
@@ -24,10 +23,9 @@ def cmd_list(args):
 
     Returns the CLI exit code. Acquires no lock.
     """
+    be = backend.open_backend(None, getattr(args, "store", None))
     try:
-        issue_file, _lock, _store, _anchor = editcore.resolve_issue_paths(
-            args.issue_id
-        )
+        resolved = be.resolve(args.issue_id)
     except ValueError as e:
         # IM-260: `dep` is a converted verb, so the list subcommand's
         # failure paths carry the branchable payload too.
@@ -36,15 +34,16 @@ def cmd_list(args):
         print(err.format_stderr("issue dep", json_mode=args.json_mode),
               file=sys.stderr)
         return 2
-    if not issue_file.exists():
+    issue_file = resolved.locator
+    try:
+        fm_lines = be.get(resolved.id).fm_lines
+    except backend.NotFound:
         err = errors.NotFoundError(f"issue file not found: {issue_file}",
                                    id=str(args.issue_id),
-                                   file=str(issue_file))
+                                   store=be.store_label())
         print(err.format_stderr("issue dep", json_mode=args.json_mode),
               file=sys.stderr)
         return 1
-    try:
-        fm_lines, _body = frontmatter.read_issue(issue_file)
     except ValueError as e:
         err = errors.PreconditionError(str(e), reason="unreadable-issue",
                                        id=str(args.issue_id))
@@ -55,7 +54,11 @@ def cmd_list(args):
     if not isinstance(edges, list):
         edges = []
     if args.json_mode:
-        json.dump({"id": args.issue_id, "depends_on": edges},
+        # `advisory` is the verb's unconditional key (IM-304): listing
+        # edges needs no named capability, so it is always empty here.
+        json.dump({"id": args.issue_id, "store": be.store_label(),
+                   "advisory": [],
+                   "depends_on": edges},
                   sys.stdout, indent=2, sort_keys=False)
         sys.stdout.write("\n")
     else:

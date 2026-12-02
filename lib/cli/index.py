@@ -63,7 +63,7 @@ SURFACE_GENERATION_FIELDS = ("generated_at",)
 # field-selection set for `--json <fields>`. Field selection projects
 # these per-issue objects and leaves the wrapper metadata (store, repo,
 # generated_at) and the per-group metadata (status, count) intact.
-VALID_JSON_FIELDS = ("id", "title", "priority", "file")
+VALID_JSON_FIELDS = ("id", "title", "priority")
 
 # Same deterministic ordering within a group as issue-ready:
 # priority (high > medium > low > other), then created, then id.
@@ -169,14 +169,11 @@ def _parse_status_filter(values):
     return wanted or None
 
 
-def _collect(store_root, prefixes):
-    """Group issue records by status. Records carry id/title/priority/created/file."""
+def _collect(be, prefixes):
+    """Group issue records by status. Records carry id/title/priority/created."""
     groups = {s: [] for s in reindex_core.STATUS_ORDER}
-    for path in search.enumerate_issue_files(store_root, None, prefixes):
-        try:
-            fm_lines, _body = frontmatter.read_issue(path)
-        except (OSError, ValueError):
-            continue
+    for record in be.list(prefixes):
+        fm_lines = record.fm_lines
         issue_id = frontmatter.get_field(fm_lines, "id")
         if not issue_id:
             continue
@@ -188,7 +185,6 @@ def _collect(store_root, prefixes):
             "title": frontmatter.get_field(fm_lines, "title") or "",
             "priority": frontmatter.get_field(fm_lines, "priority") or "",
             "created": frontmatter.get_field(fm_lines, "created") or "",
-            "file": str(path),
         })
     for s in groups:
         groups[s].sort(key=_sort_key)
@@ -232,7 +228,6 @@ def _render_json(store_root, scope_label, generated_at, groups, statuses,
                 "id": r["id"],
                 "title": r["title"],
                 "priority": r["priority"],
-                "file": r["file"],
             }
             for r in shown
         ]
@@ -242,10 +237,11 @@ def _render_json(store_root, scope_label, generated_at, groups, statuses,
             "issues": jsonfields.project_list(issues, fields),
         })
     payload = {
-        "store": str(store_root),
+        "store": store_root,
         # `prefix` is the canonical key (IM-237); `repo` is retained because
-        # surface.stability forbids removing a shipped --json field. Both
-        # carry the same value.
+        # surface.stability allows removing a shipped --json field only as a
+        # declared removal, and none has been declared for it. Both carry
+        # the same value.
         "prefix": scope_label,
         "repo": scope_label,
         "generated_at": generated_at,
@@ -287,19 +283,17 @@ def run(args) -> int:
                 prog="issue index", json_mode=True)
             return errors.EXIT_USAGE
 
-    anchor = common.find_project_anchor()
-    store_root = common.resolve_store_root(anchor, args.store)
-    if store_root is not None:
-        store_root = store_root.expanduser()
+    be = common.open_backend(args.store)
+    store_root = be.store_label()  # IM-310: the one reported form
     rc = common.require_store(
-        store_root, prog="issue index",
+        be, prog="issue index",
         json_mode=jsonfields.json_enabled(args.json_mode),
     )
     if rc is not None:
         return rc
 
     prefixes, rc = common.resolve_prefix_scope(
-        args.prefix, store_root, anchor, prog="issue index",
+        args.prefix, be, prog="issue index",
         json_mode=jsonfields.json_enabled(args.json_mode),
     )
     if rc is not None:
@@ -313,7 +307,7 @@ def run(args) -> int:
 
     statuses = wanted if wanted is not None else list(reindex_core.STATUS_ORDER)
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    groups = _collect(store_root, prefixes)
+    groups = _collect(be, prefixes)
 
     if jsonfields.json_enabled(args.json_mode):
         sys.stdout.write(

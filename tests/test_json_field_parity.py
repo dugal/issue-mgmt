@@ -287,10 +287,12 @@ class TestParityCheckBites(JsonFieldParityBase):
         """The pre-fix `list` declaration must fail the comparison.
 
         This is the exact tuple `lib/cli/list.py` carried through v3.3.1 --
-        the eight-key row minus `title_match`.
+        the eight-key row minus `title_match` -- with its `file` key carried
+        as `store`, since IM-305 replaced that field on the row.
         """
         pre_fix_declared = {
-            "id", "file", "title", "status", "priority", "type", "body_matches",
+            "id", "store", "title", "status", "priority", "type",
+            "body_matches",
         }
         emitted = self.emitted_keys(VERBS[0])  # list
         self.assertNotEqual(
@@ -325,7 +327,7 @@ class TestJsonFieldsIsDerived(unittest.TestCase):
 
     def test_matches_a_real_rows_keys(self):
         row = search.IssueMatch(
-            id="PRB-001", file=Path("PRB/PRB-001.md"), title="t",
+            id="PRB-001", store="/tmp/store", title="t",
             status="open", priority="medium", type="bug",
         )
         self.assertEqual(

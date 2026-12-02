@@ -42,9 +42,14 @@ under that prefix.
 ## Concurrency baseline (P2)
 
 Multiple Claude Code sessions, humans, and future autonomous agents will
-operate semi-parallel against this store. Conflicting writers to the
-same issue are expected, not exceptional, so every writer implements
-concurrency control from day one. The model is three-layered: every
+operate semi-parallel against shared issue state. Conflicting writers to
+the same issue are expected, not exceptional. Every backend writes with
+the strongest precondition it can provide and declares that strength;
+the CLI never reports a guarantee the backend cannot give. A backend
+whose API has no conditional write declares the capability advisory, and
+callers are told so on every affected result. This store is the local
+backend: it provides the full set, and no configuration may weaken it.
+Its model is three-layered: every
 mutating operation performs an atomic temp-file `rename(2)` in the same
 directory as the target; every read-modify-write acquires a per-record
 advisory lock (`fcntl.flock(LOCK_EX)`) on a sidecar lockfile held only

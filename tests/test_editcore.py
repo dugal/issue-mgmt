@@ -8,14 +8,13 @@ it directly. It carries:
 
   - argv interpretation (interpret_section_actions) and the
     escaping-header refusal (_check_body_nests)
-  - the lock+snapshot+atomic-write+commit lifecycle (apply_edits),
+  - the edit transform run through backend.update (apply_edits), on
     both the store-mode autocommit path and the legacy no-commit path
   - the --if-unchanged-since guard (_check_section_unchanged_since)
   - the --claim-generation fencing (_check_generation_guard)
   - the dep-edge engine (_apply_dep_actions) and the authoring
     cycle guard (delegated to graph.detect_blocks_cycle)
-  - path resolution (find_project_anchor / resolve_store_root /
-    resolve_issue_paths) and body-input reading (_read_op_file)
+  - the project-anchor finder and body-input reading (_read_op_file)
 
 These tests exercise the module's functions directly with tempfile / git
 fixtures, matching the pattern in tests/test_transition.py and
@@ -46,7 +45,9 @@ from fixture_identity import FIXTURE_EMAIL  # noqa: E402
 
 import concurrency  # noqa: E402
 import deps  # noqa: E402
+import backend_local  # noqa: E402
 import editcore  # noqa: E402
+import storeresolve  # noqa: E402
 import errors  # noqa: E402
 import frontmatter  # noqa: E402
 import lease  # noqa: E402
@@ -79,6 +80,24 @@ def _git(cwd, *args):
     subprocess.run(
         ["git", "-C", str(cwd), *args],
         check=True, capture_output=True, text=True,
+    )
+
+
+def _backend_for(issue, store_root=None):
+    """The backend holding ``issue``: the store when one is given, else
+    the legacy directory the file sits in."""
+    if store_root is not None:
+        return backend_local.LocalBackend(store_root, None)
+    return backend_local.LocalBackend(None, issue.parent)
+
+
+def _apply(issue, sets, section_actions, timeout, *, store_root=None,
+           message=None, reindex=False, **kw):
+    """Run editcore.apply_edits against the backend holding ``issue``."""
+    return editcore.apply_edits(
+        _backend_for(issue, store_root), issue.stem, sets, section_actions,
+        timeout, message=message or f"edit {issue.stem}", reindex=reindex,
+        notices_to_stderr=True, **kw
     )
 
 
@@ -523,7 +542,7 @@ class TestPathResolution(unittest.TestCase):
         sub.mkdir(parents=True)
         os.chdir(sub)
         self.assertEqual(
-            editcore.find_project_anchor().resolve(),
+            storeresolve.find_project_anchor().resolve(),
             (proj / ".issues").resolve(),
         )
 
@@ -534,7 +553,7 @@ class TestPathResolution(unittest.TestCase):
         os.chdir(bare)
         os.environ["ISSUE_MGMT_ROOT"] = str(self.tmp / "ws")
         self.assertEqual(
-            editcore.find_project_anchor(), self.tmp / "ws" / ".issues"
+            storeresolve.find_project_anchor(), self.tmp / "ws" / ".issues"
         )
 
     def test_find_project_anchor_final_fallback_is_cwd_issues(self):
@@ -543,54 +562,9 @@ class TestPathResolution(unittest.TestCase):
         os.chdir(bare)
         # No .issues in tree, no ISSUE_MGMT_ROOT -> cwd/.issues.
         self.assertEqual(
-            editcore.find_project_anchor().resolve(),
+            storeresolve.find_project_anchor().resolve(),
             (bare / ".issues").resolve(),
         )
-
-    def test_resolve_store_root_env_wins(self):
-        os.environ["ISSUE_STORE_ROOT"] = "/some/store"
-        anchor = self.tmp / ".issues"
-        anchor.mkdir()
-        self.assertEqual(
-            editcore.resolve_store_root(anchor), Path("/some/store")
-        )
-
-    def test_resolve_store_root_sentinel(self):
-        anchor = self.tmp / ".issues"
-        anchor.mkdir()
-        (anchor / ".migrated-to-store").write_text("/path/to/store\n")
-        self.assertEqual(
-            editcore.resolve_store_root(anchor), Path("/path/to/store")
-        )
-
-    def test_resolve_store_root_none_when_legacy(self):
-        anchor = self.tmp / ".issues"
-        anchor.mkdir()
-        self.assertIsNone(editcore.resolve_store_root(anchor))
-
-    def test_resolve_issue_paths_invalid_id_raises(self):
-        with self.assertRaises(ValueError):
-            editcore.resolve_issue_paths("not-an-id")
-
-    def test_resolve_issue_paths_store_mode(self):
-        os.environ["ISSUE_STORE_ROOT"] = str(self.tmp / "store")
-        issue_file, lock_path, store_root, _anchor = \
-            editcore.resolve_issue_paths("IM-042")
-        self.assertEqual(issue_file, self.tmp / "store" / "IM" / "IM-042.md")
-        self.assertEqual(
-            lock_path, self.tmp / "store" / "IM" / ".locks" / "IM-042.lock"
-        )
-        self.assertEqual(store_root, self.tmp / "store")
-
-    def test_resolve_issue_paths_legacy_mode(self):
-        proj = self.tmp / "legacy"
-        (proj / ".issues").mkdir(parents=True)
-        os.chdir(proj)
-        issue_file, lock_path, store_root, anchor = \
-            editcore.resolve_issue_paths("IM-042")
-        self.assertIsNone(store_root)
-        self.assertEqual(issue_file, anchor / "IM-042.md")
-        self.assertEqual(lock_path, anchor / ".locks" / "IM-042.lock")
 
 
 # ----------------------------------------------------------------------
@@ -828,7 +802,6 @@ class TestApplyEditsLegacy(unittest.TestCase):
         self.root = Path(self.tmp.name)
         (self.root / ".locks").mkdir()
         self.issue = self.root / "IM-999.md"
-        self.lock = self.root / ".locks" / "IM-999.lock"
         self.issue.write_text(SAMPLE, encoding="utf-8")
         self.today = datetime.date.today().isoformat()
 
@@ -836,8 +809,8 @@ class TestApplyEditsLegacy(unittest.TestCase):
         return self.issue.read_text(encoding="utf-8")
 
     def test_set_field_updates_and_stamps(self):
-        summary = editcore.apply_edits(
-            self.issue, self.lock, [("priority", "low")], [], 2.0
+        summary = _apply(
+            self.issue, [("priority", "low")], [], 2.0
         )
         text = self._read()
         self.assertIn("priority: low\n", text)
@@ -845,8 +818,8 @@ class TestApplyEditsLegacy(unittest.TestCase):
         self.assertEqual(summary["field_changes"][0]["new"], "low")
 
     def test_section_append(self):
-        editcore.apply_edits(
-            self.issue, self.lock, [],
+        _apply(
+            self.issue, [],
             [("edit", "Implementation Notes", "append", "2026-08-01: hi\n")],
             2.0,
         )
@@ -854,38 +827,35 @@ class TestApplyEditsLegacy(unittest.TestCase):
 
     def test_guarded_field_raises(self):
         with self.assertRaises(editcore.GuardedFieldError) as cm:
-            editcore.apply_edits(
-                self.issue, self.lock, [("status", "done")], [], 2.0
+            _apply(
+            self.issue, [("status", "done")], [], 2.0
             )
         self.assertEqual(cm.exception.field, "status")
 
     def test_missing_file_raises(self):
         self.issue.unlink()
         with self.assertRaises(FileNotFoundError):
-            editcore.apply_edits(
-                self.issue, self.lock, [("priority", "low")], [], 2.0
+            _apply(
+            self.issue, [("priority", "low")], [], 2.0
             )
 
-    def test_reindex_fn_invoked_with_suppress_false(self):
-        seen = {}
+    def test_reindex_regenerates_the_legacy_index(self):
+        _apply(self.issue, [("priority", "low")], [], 2.0, reindex=True)
+        self.assertIn("IM-999", (self.root / "INDEX.md").read_text())
 
-        def reindex_fn(*, suppress_commit=False):
-            seen["suppress"] = suppress_commit
-
-        editcore.apply_edits(
-            self.issue, self.lock, [("priority", "low")], [], 2.0,
-            reindex_fn=reindex_fn,
-        )
-        self.assertEqual(seen, {"suppress": False})
+    def test_reindex_false_writes_no_index(self):
+        _apply(self.issue, [("priority", "low")], [], 2.0, reindex=False)
+        self.assertFalse((self.root / "INDEX.md").exists())
 
     def test_no_op_does_not_stamp_updated(self):
-        summary = editcore.apply_edits(self.issue, self.lock, [], [], 2.0)
+        summary = _apply(
+            self.issue, [], [], 2.0)
         self.assertEqual(summary["field_changes"], [])
         self.assertIn("updated: 2026-05-12\n", self._read())
 
     def test_dep_add_in_legacy_mode(self):
-        summary = editcore.apply_edits(
-            self.issue, self.lock, [], [], 2.0,
+        summary = _apply(
+            self.issue, [], [], 2.0,
             dep_actions=[("add-dep", "IM-101", "blocks", None)],
         )
         self.assertEqual(len(summary["dep_actions"]), 1)
@@ -906,8 +876,8 @@ class TestApplyEditsLegacy(unittest.TestCase):
             frontmatter.serialize_issue(fm_lines, body), encoding="utf-8"
         )
         with self.assertRaises(errors.StaleViewError):
-            editcore.apply_edits(
-                self.issue, self.lock, [("priority", "low")], [], 2.0,
+            _apply(
+            self.issue, [("priority", "low")], [], 2.0,
                 caller_generation=0,
             )
 
@@ -946,45 +916,45 @@ class StoreFixture(unittest.TestCase):
         )
         return r.stdout.strip()
 
-    def _paths(self, issue_id):
-        return [
-            Path("IM") / f"{issue_id}.md",
-            Path("IM") / "INDEX.md",
-            Path("INDEX.md"),
-        ]
+    def _guard_args(self, issue):
+        """(backend, record) for a direct unchanged-since guard call."""
+        be = backend_local.LocalBackend(self.store, None)
+        return be, be.get(issue.stem)
 
 
 class TestApplyEditsStore(StoreFixture):
     def test_autocommit_commits_with_message(self):
         issue = self._write_issue("IM-001")
         self._commit_all()
-        lock = self.store / "IM" / ".locks" / "IM-001.lock"
-        editcore.apply_edits(
-            issue, lock, [("priority", "low")], [], 2.0,
+        _apply(
+            issue, [("priority", "low")], [], 2.0,
             store_root=self.store,
-            commit_paths=self._paths("IM-001"),
-            commit_message="edit IM-001",
+            message="edit IM-001",
         )
         self.assertEqual(self._head_subject(), "edit IM-001")
         self.assertIn("priority: low\n", issue.read_text())
 
-    def test_reindex_fn_suppressed_in_store_path(self):
+    def test_reindex_rides_in_the_edit_commit(self):
+        # One user action, one commit: the INDEX regeneration lands in
+        # the `edit` commit rather than opening its own.
         issue = self._write_issue("IM-002")
         self._commit_all()
-        lock = self.store / "IM" / ".locks" / "IM-002.lock"
-        seen = {}
-
-        def reindex_fn(*, suppress_commit=False):
-            seen["suppress"] = suppress_commit
-
-        editcore.apply_edits(
-            issue, lock, [("priority", "low")], [], 2.0,
+        _apply(
+            issue, [("priority", "low")], [], 2.0,
             store_root=self.store,
-            commit_paths=self._paths("IM-002"),
-            commit_message="edit IM-002",
-            reindex_fn=reindex_fn,
+            message="edit IM-002",
+            reindex=True,
         )
-        self.assertEqual(seen, {"suppress": True})
+        self.assertEqual(self._head_subject(), "edit IM-002")
+        r = subprocess.run(
+            ["git", "-C", str(self.store), "show", "--name-only",
+             "--format=", "HEAD"],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(
+            sorted(r.stdout.split()),
+            ["IM/IM-002.md", "IM/INDEX.md", "INDEX.md"],
+        )
 
 
 class TestIfUnchangedSince(StoreFixture):
@@ -999,14 +969,12 @@ class TestIfUnchangedSince(StoreFixture):
         issue = self._write_issue("IM-010")
         self._commit_all()
         ref = self._head()
-        lock = self.store / "IM" / ".locks" / "IM-010.lock"
-        editcore.apply_edits(
-            issue, lock, [],
+        _apply(
+            issue, [],
             [("edit", "Summary", "replace", "new summary\n")],
             2.0,
             store_root=self.store,
-            commit_paths=self._paths("IM-010"),
-            commit_message="edit IM-010",
+            message="edit IM-010",
             if_unchanged_since=ref,
             if_unchanged_since_section="Summary",
         )
@@ -1021,15 +989,13 @@ class TestIfUnchangedSince(StoreFixture):
             "Body of summary.", "DRIFTED body."
         )
         issue.write_text(drifted, encoding="utf-8")
-        lock = self.store / "IM" / ".locks" / "IM-011.lock"
         with self.assertRaises(errors.ConcurrentEdit):
-            editcore.apply_edits(
-                issue, lock, [],
+            _apply(
+            issue, [],
                 [("edit", "Summary", "replace", "attempted\n")],
                 2.0,
                 store_root=self.store,
-                commit_paths=self._paths("IM-011"),
-                commit_message="edit IM-011",
+                message="edit IM-011",
                 if_unchanged_since=ref,
                 if_unchanged_since_section="Summary",
             )
@@ -1037,15 +1003,13 @@ class TestIfUnchangedSince(StoreFixture):
     def test_unresolvable_ref_raises_value_error(self):
         issue = self._write_issue("IM-012")
         self._commit_all()
-        lock = self.store / "IM" / ".locks" / "IM-012.lock"
         with self.assertRaises(ValueError) as cm:
-            editcore.apply_edits(
-                issue, lock, [],
+            _apply(
+            issue, [],
                 [("edit", "Summary", "replace", "x\n")],
                 2.0,
                 store_root=self.store,
-                commit_paths=self._paths("IM-012"),
-                commit_message="edit IM-012",
+                message="edit IM-012",
                 if_unchanged_since="deadbeefdeadbeef",
                 if_unchanged_since_section="Summary",
             )
@@ -1074,7 +1038,7 @@ class TestCheckSectionUnchangedSince(StoreFixture):
         _fm_now, body_now = frontmatter.read_issue(issue)
         with self.assertRaises(errors.ConcurrentEdit) as cm:
             editcore._check_section_unchanged_since(
-                self.store, issue, body_now, "Brand New", ref
+                *self._guard_args(issue), body_now, "Brand New", ref
             )
         self.assertIn("did not exist", str(cm.exception))
 
@@ -1086,7 +1050,7 @@ class TestCheckSectionUnchangedSince(StoreFixture):
         # Section that never existed at ref or now -> no preemptive error.
         self.assertIsNone(
             editcore._check_section_unchanged_since(
-                self.store, issue, body_now, "Nonexistent", ref
+                *self._guard_args(issue), body_now, "Nonexistent", ref
             )
         )
 
@@ -1100,7 +1064,7 @@ class TestCheckSectionUnchangedSince(StoreFixture):
         _fm, body_now = frontmatter.read_issue(issue)
         with self.assertRaises(FileNotFoundError) as cm:
             editcore._check_section_unchanged_since(
-                self.store, issue, body_now, "Summary", ref
+                *self._guard_args(issue), body_now, "Summary", ref
             )
         self.assertIn("if-unchanged-since", str(cm.exception))
 
@@ -1114,14 +1078,13 @@ class TestReplaceBodyLegacy(unittest.TestCase):
         self.root = Path(self.tmp.name)
         (self.root / ".locks").mkdir()
         self.issue = self.root / "IM-999.md"
-        self.lock = self.root / ".locks" / "IM-999.lock"
         self.issue.write_text(SAMPLE, encoding="utf-8")
         self.today = datetime.date.today().isoformat()
 
     def test_replace_body_swaps_whole_body(self):
         new_body = "\n## Rewritten\n\ncontent\n\n### Nested\n\nDECIDED\n"
-        summary = editcore.apply_edits(
-            self.issue, self.lock, [], [], 2.0, replace_body=new_body,
+        summary = _apply(
+            self.issue, [], [], 2.0, replace_body=new_body,
         )
         _fm, body = frontmatter.read_issue(self.issue)
         self.assertEqual(body, new_body)
@@ -1133,8 +1096,8 @@ class TestReplaceBodyLegacy(unittest.TestCase):
 
     def test_replace_body_preserves_frontmatter_bytes_except_updated(self):
         fm_before, _ = frontmatter.read_issue(self.issue)
-        editcore.apply_edits(
-            self.issue, self.lock, [], [], 2.0, replace_body="new\n",
+        _apply(
+            self.issue, [], [], 2.0, replace_body="new\n",
         )
         fm_after, _ = frontmatter.read_issue(self.issue)
         expected = [
@@ -1145,22 +1108,22 @@ class TestReplaceBodyLegacy(unittest.TestCase):
         self.assertEqual(fm_after, expected)
 
     def test_replace_body_stamps_updated(self):
-        editcore.apply_edits(
-            self.issue, self.lock, [], [], 2.0, replace_body="new\n",
+        _apply(
+            self.issue, [], [], 2.0, replace_body="new\n",
         )
         self.assertIn(f"updated: {self.today}\n", self.issue.read_text())
 
     def test_empty_replace_body_yields_empty_body(self):
-        summary = editcore.apply_edits(
-            self.issue, self.lock, [], [], 2.0, replace_body="",
+        summary = _apply(
+            self.issue, [], [], 2.0, replace_body="",
         )
         _fm, body = frontmatter.read_issue(self.issue)
         self.assertEqual(body, "")
         self.assertEqual(summary["body_actions"][0]["bytes"], 0)
 
     def test_replace_body_composes_with_sets(self):
-        summary = editcore.apply_edits(
-            self.issue, self.lock, [("priority", "low")], [], 2.0,
+        summary = _apply(
+            self.issue, [("priority", "low")], [], 2.0,
             replace_body="new\n",
         )
         text = self.issue.read_text()
@@ -1170,8 +1133,8 @@ class TestReplaceBodyLegacy(unittest.TestCase):
         self.assertEqual(len(summary["body_actions"]), 1)
 
     def test_summary_body_actions_empty_when_flag_unused(self):
-        summary = editcore.apply_edits(
-            self.issue, self.lock, [("priority", "low")], [], 2.0,
+        summary = _apply(
+            self.issue, [("priority", "low")], [], 2.0,
         )
         self.assertEqual(summary["body_actions"], [])
 
@@ -1189,12 +1152,10 @@ class TestReplaceBodyStore(StoreFixture):
     def test_replace_body_commits_with_message(self):
         issue = self._write_issue("IM-040")
         self._commit_all()
-        lock = self.store / "IM" / ".locks" / "IM-040.lock"
-        editcore.apply_edits(
-            issue, lock, [], [], 2.0,
+        _apply(
+            issue, [], [], 2.0,
             store_root=self.store,
-            commit_paths=self._paths("IM-040"),
-            commit_message="edit IM-040",
+            message="edit IM-040",
             replace_body="\n## Rewritten\n\nx\n",
         )
         self.assertEqual(self._head_subject(), "edit IM-040")
@@ -1203,12 +1164,10 @@ class TestReplaceBodyStore(StoreFixture):
         issue = self._write_issue("IM-041")
         self._commit_all()
         ref = self._head()
-        lock = self.store / "IM" / ".locks" / "IM-041.lock"
-        editcore.apply_edits(
-            issue, lock, [], [], 2.0,
+        _apply(
+            issue, [], [], 2.0,
             store_root=self.store,
-            commit_paths=self._paths("IM-041"),
-            commit_message="edit IM-041",
+            message="edit IM-041",
             if_unchanged_since=ref,
             if_unchanged_since_section=None,
             replace_body="new body\n",
@@ -1224,13 +1183,11 @@ class TestReplaceBodyStore(StoreFixture):
             "Body of summary.", "DRIFTED body."
         )
         issue.write_text(drifted, encoding="utf-8")
-        lock = self.store / "IM" / ".locks" / "IM-042.lock"
         with self.assertRaises(errors.ConcurrentEdit):
-            editcore.apply_edits(
-                issue, lock, [], [], 2.0,
+            _apply(
+            issue, [], [], 2.0,
                 store_root=self.store,
-                commit_paths=self._paths("IM-042"),
-                commit_message="edit IM-042",
+                message="edit IM-042",
                 if_unchanged_since=ref,
                 if_unchanged_since_section=None,
                 replace_body="attempted\n",
@@ -1247,12 +1204,10 @@ class TestReplaceBodyStore(StoreFixture):
         issue.write_text(
             frontmatter.serialize_issue(fm_lines, body), encoding="utf-8"
         )
-        lock = self.store / "IM" / ".locks" / "IM-043.lock"
-        editcore.apply_edits(
-            issue, lock, [], [], 2.0,
+        _apply(
+            issue, [], [], 2.0,
             store_root=self.store,
-            commit_paths=self._paths("IM-043"),
-            commit_message="edit IM-043",
+            message="edit IM-043",
             if_unchanged_since=ref,
             if_unchanged_since_section=None,
             replace_body="new body\n",
@@ -1278,7 +1233,7 @@ class TestCheckBodyUnchangedSince(StoreFixture):
         _fm, body_now = frontmatter.read_issue(issue)
         self.assertIsNone(
             editcore._check_body_unchanged_since(
-                self.store, issue, body_now, ref
+                *self._guard_args(issue), body_now, ref
             )
         )
 
@@ -1288,7 +1243,7 @@ class TestCheckBodyUnchangedSince(StoreFixture):
         ref = self._head()
         with self.assertRaises(errors.ConcurrentEdit) as cm:
             editcore._check_body_unchanged_since(
-                self.store, issue, "different body\n", ref
+                *self._guard_args(issue), "different body\n", ref
             )
         self.assertIn("body changed since", str(cm.exception))
 
@@ -1298,7 +1253,7 @@ class TestCheckBodyUnchangedSince(StoreFixture):
         _fm, body_now = frontmatter.read_issue(issue)
         with self.assertRaises(ValueError) as cm:
             editcore._check_body_unchanged_since(
-                self.store, issue, body_now, "deadbeefdeadbeef"
+                *self._guard_args(issue), body_now, "deadbeefdeadbeef"
             )
         self.assertIn("if-unchanged-since", str(cm.exception))
 
@@ -1311,7 +1266,7 @@ class TestCheckBodyUnchangedSince(StoreFixture):
         _fm, body_now = frontmatter.read_issue(issue)
         with self.assertRaises(FileNotFoundError):
             editcore._check_body_unchanged_since(
-                self.store, issue, body_now, ref
+                *self._guard_args(issue), body_now, ref
             )
 
 
@@ -1319,13 +1274,11 @@ class TestCycleGuard(StoreFixture):
     def test_self_edge_refused(self):
         issue = self._write_issue("IM-030")
         self._commit_all()
-        lock = self.store / "IM" / ".locks" / "IM-030.lock"
         with self.assertRaises(errors.DependencyCycleError):
-            editcore.apply_edits(
-                issue, lock, [], [], 2.0,
+            _apply(
+            issue, [], [], 2.0,
                 store_root=self.store,
-                commit_paths=self._paths("IM-030"),
-                commit_message="edit IM-030",
+                message="edit IM-030",
                 dep_actions=[("add-dep", "IM-030", "blocks", None)],
             )
 
@@ -1339,13 +1292,11 @@ class TestCycleGuard(StoreFixture):
         self._commit_all()
         head_before = self._head_subject()
         b = self.store / "IM" / "IM-041.md"
-        lock = self.store / "IM" / ".locks" / "IM-041.lock"
         with self.assertRaises(errors.DependencyCycleError):
-            editcore.apply_edits(
-                b, lock, [], [], 2.0,
+            _apply(
+            b, [], [], 2.0,
                 store_root=self.store,
-                commit_paths=self._paths("IM-041"),
-                commit_message="edit IM-041",
+                message="edit IM-041",
                 dep_actions=[("add-dep", "IM-040", "blocks", None)],
             )
         # No write, no commit: IM-041 still has no depends_on edges and HEAD
@@ -1358,12 +1309,10 @@ class TestCycleGuard(StoreFixture):
         a = self._write_issue("IM-050")
         self._write_issue("IM-051")
         self._commit_all()
-        lock = self.store / "IM" / ".locks" / "IM-050.lock"
-        editcore.apply_edits(
-            a, lock, [], [], 2.0,
+        _apply(
+            a, [], [], 2.0,
             store_root=self.store,
-            commit_paths=self._paths("IM-050"),
-            commit_message="edit IM-050",
+            message="edit IM-050",
             dep_actions=[("add-dep", "IM-051", "blocks", None)],
         )
         fm_after, _ = frontmatter.read_issue(a)

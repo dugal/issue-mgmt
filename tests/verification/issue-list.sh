@@ -238,9 +238,10 @@ import json, sys
 data = json.loads(sys.stdin.read())
 assert isinstance(data, list), "not a list"
 assert len(data) >= 1, "no entries"
-required = {"id", "file", "title", "status", "priority", "type", "title_match", "body_matches"}
+required = {"id", "store", "title", "status", "priority", "type", "title_match", "body_matches"}
 for e in data:
     assert not (required - set(e.keys())), "missing keys"
+    assert "file" not in e, "IM-305: no local path in --json"
     assert e["body_matches"] == [], "body_matches must be empty for list"
     assert e["status"] == "open", "status filter leaked"
 print("ok")
@@ -280,7 +281,7 @@ FULL=$("$ISSUE" list --prefix IM --json)
 PY_CHECK=$(python3 -c '
 import json, sys
 data = json.loads(sys.stdin.read())
-required = {"id", "file", "title", "status", "priority", "type", "title_match", "body_matches"}
+required = {"id", "store", "title", "status", "priority", "type", "title_match", "body_matches"}
 assert data and set(data[0].keys()) == required, "bare --json shape changed"
 print("ok")
 ' <<< "$FULL")
@@ -296,7 +297,7 @@ RC=$?
 # COVERS: output.json-field-selection
 assert_eq "2" "$RC" "unknown --json field exits 2"
 assert_contains "bogus" "$ERR_OUT" "unknown-field error names the bad field"
-for f in id file title status priority type title_match body_matches; do
+for f in id store title status priority type title_match body_matches; do
     # COVERS: output.json-field-selection
     assert_contains "$f" "$ERR_OUT" "unknown-field error names valid field '$f'"
 done
@@ -304,7 +305,7 @@ done
 # Every field the error advertises must actually be selectable -- the error
 # text and the accepted set are the same declaration, so a field named there
 # and refused here is the IM-263 defect.
-for f in id file title status priority type title_match body_matches; do
+for f in id store title status priority type title_match body_matches; do
     "$ISSUE" list --prefix IM --json "$f" >/dev/null 2>&1
     RC=$?
     # COVERS: output.json-field-selection
@@ -361,7 +362,7 @@ assert_eq "ok" "$PARITY" "list and search \"\" emit the same --json keys"
 
 # Field selection is part of that shape: a field selectable on one must be
 # selectable on the other. This is the assertion the IM-263 defect failed.
-for f in id file title status priority type title_match body_matches; do
+for f in id store title status priority type title_match body_matches; do
     "$ISSUE" list --prefix IM --json "$f" >/dev/null 2>&1;        LIST_RC=$?
     "$ISSUE" search "" --prefix IM --json "$f" >/dev/null 2>&1;   SEARCH_RC=$?
     # COVERS: cli.list

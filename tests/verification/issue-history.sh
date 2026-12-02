@@ -240,11 +240,12 @@ import json, sys
 d = json.load(sys.stdin)
 assert d['id'] == 'IM-200', d
 assert d['commits'] == [], d
-assert d['file'] == 'IM/IM-200.md', d
+assert 'file' not in d, d  # IM-305
+assert d['store'], d
 print('json-empty-shape-ok')
 " >"$TMPDIR_ROOT/jsoncheck.out" 2>&1
 if grep -q "json-empty-shape-ok" "$TMPDIR_ROOT/jsoncheck.out"; then
-    pass "--json on empty history emits {id, file, commits:[]}"
+    pass "--json on empty history emits {id, store, commits:[]}"
 else
     fail "--json empty-history shape wrong: $(cat "$TMPDIR_ROOT/jsoncheck.out")"
 fi
@@ -260,7 +261,7 @@ echo "$JSON_OUT" | python3 -c "
 import json, sys
 d = json.load(sys.stdin)
 assert d['id'] == 'IM-100'
-assert d['file'] == 'IM/IM-100.md'
+assert 'file' not in d  # IM-305
 assert isinstance(d['commits'], list)
 assert len(d['commits']) == 3
 for c in d['commits']:

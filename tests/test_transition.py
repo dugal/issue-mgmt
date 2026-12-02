@@ -38,6 +38,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "lib"))
 
+import backend_local  # noqa: E402
 import concurrency  # noqa: E402
 import errors  # noqa: E402
 import frontmatter  # noqa: E402
@@ -278,6 +279,7 @@ class ApplyTransition(unittest.TestCase):
         self.issue = self.root / "IM-999.md"
         self.lock = self.locks / "IM-999.lock"
         self.issue.write_text(SAMPLE, encoding="utf-8")
+        self.be = backend_local.LocalBackend(None, self.root)
         self.today = datetime.date.today().isoformat()
 
     def _read(self):
@@ -285,7 +287,7 @@ class ApplyTransition(unittest.TestCase):
 
     def test_legal_transition_updates_status_and_stamps_updated(self):
         summary, _ = tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="in-progress",
             branch=None, reason=None, lock_timeout=2.0,
         )
@@ -300,7 +302,7 @@ class ApplyTransition(unittest.TestCase):
 
     def test_appends_transition_note_to_implementation_notes(self):
         tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="in-progress",
             branch=None, reason=None, lock_timeout=2.0,
         )
@@ -312,7 +314,7 @@ class ApplyTransition(unittest.TestCase):
 
     def test_branch_set_when_provided(self):
         summary, _ = tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="in-progress",
             branch="phase-doug035-p1b", reason=None, lock_timeout=2.0,
         )
@@ -326,7 +328,7 @@ class ApplyTransition(unittest.TestCase):
 
     def test_branch_left_alone_when_not_provided(self):
         tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="in-progress",
             branch=None, reason=None, lock_timeout=2.0,
         )
@@ -336,13 +338,13 @@ class ApplyTransition(unittest.TestCase):
     def test_branch_explicit_empty_string_clears_field(self):
         # First set it to something non-empty.
         tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="in-progress",
             branch="some-branch", reason=None, lock_timeout=2.0,
         )
         # Now transition done with --branch ""
         tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="done",
             branch="", reason=None, lock_timeout=2.0,
         )
@@ -354,11 +356,11 @@ class ApplyTransition(unittest.TestCase):
         # A done transition with no --branch auto-clears a non-empty
         # branch: field, honoring the lifecycle convention (done clears branch).
         tx.apply_transition(
-            self.issue, self.lock, target_state="in-progress",
+            self.be, "IM-999", target_state="in-progress",
             branch="feat-x", reason=None, lock_timeout=2.0,
         )
         summary, text = tx.apply_transition(
-            self.issue, self.lock, target_state="done",
+            self.be, "IM-999", target_state="done",
             branch=None, reason=None, lock_timeout=2.0,
         )
         self.assertIn('branch: ""\n', text)
@@ -367,11 +369,11 @@ class ApplyTransition(unittest.TestCase):
     def test_cancel_transition_clears_stale_branch(self):
         # Cancelled is terminal too; a stale branch is cleared.
         tx.apply_transition(
-            self.issue, self.lock, target_state="in-progress",
+            self.be, "IM-999", target_state="in-progress",
             branch="feat-y", reason=None, lock_timeout=2.0,
         )
         _, text = tx.apply_transition(
-            self.issue, self.lock, target_state="cancelled",
+            self.be, "IM-999", target_state="cancelled",
             branch=None, reason="not pursued", lock_timeout=2.0,
         )
         self.assertIn('branch: ""\n', text)
@@ -379,18 +381,18 @@ class ApplyTransition(unittest.TestCase):
     def test_complete_clears_stale_branch(self):
         # `complete` (apply_complete) also clears a non-empty branch.
         tx.apply_transition(
-            self.issue, self.lock, target_state="in-progress",
+            self.be, "IM-999", target_state="in-progress",
             branch="feat-z", reason=None, lock_timeout=2.0,
         )
         summary, text = tx.apply_complete(
-            self.issue, self.lock, "all checks pass", 2.0,
+            self.be, "IM-999", "all checks pass", 2.0,
         )
         self.assertIn('branch: ""\n', text)
         self.assertEqual(summary["branch_change"], {"old": "feat-z", "new": ""})
 
     def test_reason_appended_to_note_line(self):
         tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="blocked",
             branch=None, reason="waiting on RM-038", lock_timeout=2.0,
         )
@@ -403,7 +405,7 @@ class ApplyTransition(unittest.TestCase):
     def test_illegal_transition_raises(self):
         with self.assertRaises(tx.IllegalTransition):
             tx.apply_transition(
-                self.issue, self.lock,
+                self.be, "IM-999",
                 target_state="done",
                 branch=None, reason=None, lock_timeout=2.0,
             )
@@ -413,7 +415,7 @@ class ApplyTransition(unittest.TestCase):
     def test_no_op_with_no_args_does_not_write(self):
         before_mtime = self.issue.stat().st_mtime_ns
         summary, new_text = tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="open",
             branch=None, reason=None, lock_timeout=2.0,
         )
@@ -426,12 +428,12 @@ class ApplyTransition(unittest.TestCase):
     def test_no_op_with_reason_records_note(self):
         # blocked -> blocked with --reason. First get to blocked.
         tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="blocked",
             branch=None, reason="initial block", lock_timeout=2.0,
         )
         tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="blocked",
             branch=None, reason="still waiting", lock_timeout=2.0,
         )
@@ -442,7 +444,7 @@ class ApplyTransition(unittest.TestCase):
     def test_creates_implementation_notes_section_when_absent(self):
         self.issue.write_text(SAMPLE_NO_NOTES, encoding="utf-8")
         tx.apply_transition(
-            self.issue, self.lock,
+            self.be, "IM-999",
             target_state="in-progress",
             branch=None, reason=None, lock_timeout=2.0,
         )
@@ -458,7 +460,7 @@ class ApplyTransition(unittest.TestCase):
         self.issue.write_text(broken, encoding="utf-8")
         with self.assertRaises(ValueError) as cm:
             tx.apply_transition(
-                self.issue, self.lock,
+                self.be, "IM-999",
                 target_state="in-progress",
                 branch=None, reason=None, lock_timeout=2.0,
             )
@@ -485,7 +487,7 @@ class ApplyTransition(unittest.TestCase):
         try:
             with self.assertRaises(errors.ConcurrentEdit):
                 tx.apply_transition(
-                    self.issue, self.lock,
+                    self.be, "IM-999",
                     target_state="in-progress",
                     branch=None, reason=None, lock_timeout=2.0,
                 )
@@ -507,6 +509,7 @@ class ApplyLeaseOp(unittest.TestCase):
         self.issue = self.root / "IM-999.md"
         self.lock = self.locks / "IM-999.lock"
         self.issue.write_text(SAMPLE, encoding="utf-8")
+        self.be = backend_local.LocalBackend(None, self.root)
         self.today = datetime.date.today().isoformat()
 
     def _read(self):
@@ -518,19 +521,19 @@ class ApplyLeaseOp(unittest.TestCase):
 
     def _claim(self, claimant="carol", ttl=3600, generation=None):
         return tx.apply_lease_op(
-            self.issue, self.lock, "IM-999", "claim", claimant, ttl,
+            self.be, "IM-999", "claim", claimant, ttl,
             generation, 2.0,
         )
 
     def _renew(self, ttl=3600, generation=None):
         return tx.apply_lease_op(
-            self.issue, self.lock, "IM-999", "renew", None, ttl,
+            self.be, "IM-999", "renew", None, ttl,
             generation, 2.0,
         )
 
     def _release(self, generation=None):
         return tx.apply_lease_op(
-            self.issue, self.lock, "IM-999", "release", None, 3600,
+            self.be, "IM-999", "release", None, 3600,
             generation, 2.0,
         )
 
@@ -608,7 +611,7 @@ class ApplyLeaseOp(unittest.TestCase):
 
     def test_claim_on_in_progress_unclaimed_issue_is_claimable(self):
         tx.apply_transition(
-            self.issue, self.lock, target_state="in-progress",
+            self.be, "IM-999", target_state="in-progress",
             branch=None, reason=None, lock_timeout=2.0,
         )
         result = self._claim()
@@ -618,7 +621,7 @@ class ApplyLeaseOp(unittest.TestCase):
 
     def test_claim_on_blocked_issue_raises_not_claimable(self):
         tx.apply_transition(
-            self.issue, self.lock, target_state="blocked",
+            self.be, "IM-999", target_state="blocked",
             branch=None, reason="waiting", lock_timeout=2.0,
         )
         with self.assertRaises(errors.NotClaimableError) as cm:
@@ -627,11 +630,11 @@ class ApplyLeaseOp(unittest.TestCase):
 
     def test_claim_on_done_issue_raises_not_claimable(self):
         tx.apply_transition(
-            self.issue, self.lock, target_state="in-progress",
+            self.be, "IM-999", target_state="in-progress",
             branch=None, reason=None, lock_timeout=2.0,
         )
         tx.apply_transition(
-            self.issue, self.lock, target_state="done",
+            self.be, "IM-999", target_state="done",
             branch=None, reason=None, lock_timeout=2.0,
         )
         with self.assertRaises(errors.NotClaimableError):
@@ -653,11 +656,9 @@ class ApplyLeaseOp(unittest.TestCase):
         self.assertEqual(result["claim_generation"], 2)
 
     def test_missing_issue_raises_issue_not_found(self):
-        missing = self.root / "IM-404.md"
         with self.assertRaises(errors.IssueNotFoundError):
             tx.apply_lease_op(
-                missing, self.locks / "IM-404.lock", "IM-404", "claim",
-                "carol", 3600, None, 2.0,
+                self.be, "IM-404", "claim", "carol", 3600, None, 2.0,
             )
 
     # -- renew ---------------------------------------------------------
@@ -742,17 +743,18 @@ class GenerationGuardOnTransitions(unittest.TestCase):
         self.issue = self.root / "IM-999.md"
         self.lock = self.locks / "IM-999.lock"
         self.issue.write_text(SAMPLE, encoding="utf-8")
+        self.be = backend_local.LocalBackend(None, self.root)
 
     def _claim(self):
         return tx.apply_lease_op(
-            self.issue, self.lock, "IM-999", "claim", "carol", 3600,
+            self.be, "IM-999", "claim", "carol", 3600,
             None, 2.0,
         )
 
     def test_transition_with_matching_generation_and_active_lease(self):
         self._claim()
         summary, _ = tx.apply_transition(
-            self.issue, self.lock, target_state="done",
+            self.be, "IM-999", target_state="done",
             branch=None, reason=None, lock_timeout=2.0,
             caller_generation=1,
         )
@@ -762,7 +764,7 @@ class GenerationGuardOnTransitions(unittest.TestCase):
         self._claim()
         with self.assertRaises(errors.StaleViewError) as cm:
             tx.apply_transition(
-                self.issue, self.lock, target_state="done",
+                self.be, "IM-999", target_state="done",
                 branch=None, reason=None, lock_timeout=2.0,
                 caller_generation=0,
             )
@@ -778,7 +780,7 @@ class GenerationGuardOnTransitions(unittest.TestCase):
         )
         with self.assertRaises(errors.LeaseExpiredError):
             tx.apply_transition(
-                self.issue, self.lock, target_state="done",
+                self.be, "IM-999", target_state="done",
                 branch=None, reason=None, lock_timeout=2.0,
                 caller_generation=1,
             )
@@ -786,14 +788,14 @@ class GenerationGuardOnTransitions(unittest.TestCase):
     def test_transition_without_flag_skips_guard(self):
         self._claim()
         summary, _ = tx.apply_transition(
-            self.issue, self.lock, target_state="done",
+            self.be, "IM-999", target_state="done",
             branch=None, reason=None, lock_timeout=2.0,
         )
         self.assertEqual(summary["id_state_change"]["new"], "done")
 
     def test_guard_on_never_claimed_issue_generation_zero_passes(self):
         summary, _ = tx.apply_transition(
-            self.issue, self.lock, target_state="in-progress",
+            self.be, "IM-999", target_state="in-progress",
             branch=None, reason=None, lock_timeout=2.0,
             caller_generation=0,
         )

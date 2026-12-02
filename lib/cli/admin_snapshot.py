@@ -58,7 +58,8 @@ _EPILOG = """\
 Store-root resolution order (same as `issue admin init-project`):
   1. --store ROOT
   2. ISSUE_STORE_ROOT environment variable
-  3. <cwd>/.issues/.migrated-to-store sentinel (walking up)
+  3. Nearest <dir>/.issues walking up from cwd that carries routing: its
+     .backend descriptor (`fs:<path>`), else its .migrated-to-store sentinel
   4. ~/.config/issue-mgmt/config, key store_root
 
 JSON mode (--json): exactly one object on stdout, shape
@@ -134,18 +135,20 @@ def _read_config_store_root():
 def _find_sentinel_store_root():
     cur = Path.cwd().resolve()
     for d in [cur, *cur.parents]:
-        sentinel = d / ".issues" / ".migrated-to-store"
-        if sentinel.is_file():
-            # A present-but-empty sentinel fails loud (IM-294) instead of
-            # being skipped toward higher directories or the config leg:
-            # it is corrupt routing state, and the nearest sentinel is the
-            # one that governs.
-            return storeresolve.read_sentinel_payload(sentinel)
+        anchor = d / ".issues"
+        if storeresolve.has_project_routing(anchor):
+            # The nearest project's routing governs: its .backend
+            # descriptor, else its sentinel (IM-303, through the shared
+            # project_store_root). Corrupt routing state -- an empty
+            # sentinel (IM-294), an empty or malformed descriptor, an
+            # unknown backend -- fails loud instead of being skipped
+            # toward higher directories or the config leg.
+            return storeresolve.project_store_root(anchor)
     return None
 
 
 def _resolve_store_root(cli_store):
-    """Documented deviation from the shared 4-step chain (IM-280).
+    """Documented deviation from the shared 5-step chain (IM-280, IM-303).
 
     Snapshot is designed to run from cron, where no env var is exported and
     no sentinel walk-up from $HOME succeeds, so after the shared legs it
@@ -178,7 +181,7 @@ def run(args) -> int:
             _die(
                 f"store root does not exist or is not a directory: "
                 f"{store_root}",
-                reason="store-unresolvable", store=str(store_root),
+                reason="store-unresolvable", store=storeresolve.store_display(store_root),
             )
     except errors.ContractError as e:
         common.emit_error(e, prog=PROG, json_mode=json_mode)
@@ -215,7 +218,7 @@ def run(args) -> int:
     if json_mode:
         json.dump(
             {
-                "store": str(store_root),
+                "store": storeresolve.store_display(store_root),
                 "committed": bool(sha),
                 "commit": sha or None,
                 "paths": paths,

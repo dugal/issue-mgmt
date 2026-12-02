@@ -48,7 +48,8 @@ SURFACE_STRUCTURED_ERRORS = "converted"
 
 # Top-level keys of the single --json object; the field-selection set for
 # `--json <fields>`. The whole object is the per-object here.
-VALID_JSON_FIELDS = ("id", "store", "file", "ref", "resolved_sha", "content")
+VALID_JSON_FIELDS = ("id", "store", "advisory", "ref", "resolved_sha",
+                     "content")
 
 _DESCRIPTION = """\
 Print an issue file as it existed at a given commit or date, via
@@ -67,7 +68,7 @@ refuses (exit 1) when no store is active and prints the exact fallback
 Pre-migration history is out of scope for this surface.
 
 Default output is the raw file contents; --json emits a single object
-with id/store/file/ref/resolved_sha/content. --json accepts an optional
+with id/store/ref/resolved_sha/content. --json accepts an optional
 comma-separated field list (e.g. --json resolved_sha,content) that
 projects the object to those top-level fields; bare --json emits the full
 shape and an unknown field name is a usage error (exit 2)."""
@@ -81,6 +82,7 @@ Examples:
   issue history at ABC-123 --at 2.weeks.ago --json
   issue history at ABC-123 --at v1.5.0 --json resolved_sha,content
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):
@@ -166,16 +168,19 @@ def run(args) -> int:
                 prog=PROG, json_mode=True)
             return errors.EXIT_USAGE
 
-    anchor = common.find_project_anchor()
-    store_root = common.resolve_store_root(anchor, args.store)
-    if store_root is None:
+    be = common.open_backend(args.store)
+    advisory, rc = common.require_capabilities(
+        be, ("history.at",), prog=PROG, json_mode=json_mode)
+    if rc is not None:
+        return rc
+    if be.legacy:
         common.emit_error(legacy_mode_error(args.id, args.at),
                           prog=PROG, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
-    store_root = store_root.expanduser().resolve()
-    if not store_root.is_dir():
-        common.emit_error(common.store_precondition_error(store_root),
+    store_root = be.resolved_store_root
+    if not be.available():
+        common.emit_error(common.store_precondition_error(be.store_root),
                           prog=PROG, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
@@ -183,17 +188,14 @@ def run(args) -> int:
         print(f"{PROG}: resolved {before} -> {after}", file=sys.stderr)
 
     try:
-        _rr = idresolve.resolve_issue_paths(
-            args.id, store_root, anchor, emit_note=_note
-        )
+        _rr = be.resolve(args.id, emit_note=_note)
     except errors.StoreIntegrityError as e:
         common.emit_error(e, prog=PROG, json_mode=json_mode)
         return e.exit_code
-    canonical_id = _rr.canonical_id
-    rel_path = history.rel_path_for(canonical_id)
+    canonical_id = _rr.id
 
     try:
-        sha = history.resolve_ref(store_root, args.at)
+        sha = be.history_ref(args.at)
     except history.HistoryError as e:
         common.emit_error(
             errors.PreconditionError(str(e), reason="git-error",
@@ -210,7 +212,7 @@ def run(args) -> int:
         return errors.EXIT_PRECONDITION
 
     try:
-        content = history.git_show(store_root, sha, rel_path)
+        content = be.history_at(canonical_id, sha)
     except history.HistoryError as e:
         common.emit_error(
             errors.PreconditionError(str(e), reason="git-error",
@@ -229,8 +231,8 @@ def run(args) -> int:
     if jsonfields.json_enabled(args.json_mode):
         payload = {
             "id": canonical_id,
-            "store": str(store_root),
-            "file": rel_path,
+            "store": be.store_label(),
+            "advisory": advisory,
             "ref": args.at,
             "resolved_sha": sha,
             "content": content,

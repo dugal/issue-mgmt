@@ -57,6 +57,7 @@ Examples:
   issue start IM-024 --branch phase-x
   issue start IM-024 --claim claude-code-w2 --lease-ttl 7200 --json
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):
@@ -122,11 +123,9 @@ def run(args):
     # case-insensitively so `im-7` still reaps the IM prefix.
     parsed = idresolve.split_id(args.issue_id)
     if parsed is not None:
-        anchor = common.find_project_anchor()
-        store_root = common.resolve_store_root(anchor, args.store)
-        if store_root is not None:
-            _reap.auto_reap(store_root.expanduser(), prefixes={parsed[0]},
-                            lock_timeout=args.lock_timeout)
+        _reap.auto_reap(common.open_backend(args.store),
+                        prefixes={parsed[0]},
+                        lock_timeout=args.lock_timeout)
 
     return transition._execute_lease(
         args.issue_id, "claim", claimant=claimant, lease_ttl=args.lease_ttl,

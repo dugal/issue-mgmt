@@ -446,7 +446,7 @@ assert 'IM-099' not in ids, ids
 # IM-001 entry: count=2, latest is a Commit dict
 im001 = next(i for i in d['issues'] if i['id'] == 'IM-001')
 assert im001['prefix'] == 'IM', im001
-assert im001['file'] == 'IM/IM-001.md', im001
+assert 'file' not in im001, im001  # IM-305: store + id locate it
 assert im001['commit_count'] == 2, im001
 assert len(im001['latest']['sha']) == 40, im001
 assert im001['latest']['subject'] == 'fix: IM-001 again', im001

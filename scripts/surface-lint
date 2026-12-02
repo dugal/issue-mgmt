@@ -57,7 +57,9 @@ def store_issue_status():
     read verb, so the lint shells out to nothing and acquires no lock.
     """
     try:
-        anchor = common.find_project_anchor()
+        import storeresolve
+
+        anchor = storeresolve.find_project_anchor()
         store_root = common.resolve_store_root(anchor, None)
     except Exception:
         return None

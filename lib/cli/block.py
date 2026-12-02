@@ -40,6 +40,7 @@ Examples:
   issue block IM-024 --reason "waiting on RM-038"
   issue block IM-024 --reason "upstream API change" --json
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):

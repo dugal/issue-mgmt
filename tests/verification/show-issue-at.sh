@@ -222,7 +222,8 @@ echo "$JSON_OUT" | python3 -c "
 import json, sys
 d = json.load(sys.stdin)
 assert d['id'] == 'IM-100', d
-assert d['file'] == 'IM/IM-100.md', d
+assert 'file' not in d, d  # IM-305
+assert d['store'], d
 assert d['ref'] == '$SHA2', d
 assert len(d['resolved_sha']) == 40, d
 assert d['resolved_sha'] == '$SHA2', d

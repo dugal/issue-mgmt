@@ -262,10 +262,11 @@ import json, sys
 data = json.loads(sys.stdin.read())
 assert isinstance(data, list), "not a list"
 assert len(data) >= 1, "no entries"
-required = {"id", "file", "title", "status", "priority", "type", "body_matches"}
+required = {"id", "store", "title", "status", "priority", "type", "body_matches"}
 for entry in data:
     missing = required - set(entry.keys())
     assert not missing, f"missing keys: {missing}"
+    assert "file" not in entry, "IM-305: no local path in --json"
     for bm in entry["body_matches"]:
         assert "line" in bm and "text" in bm, "bad body_match"
         assert isinstance(bm["line"], int) and bm["line"] >= 1, "bad line number"
@@ -274,12 +275,14 @@ print("ok")
 assert_eq "ok" "$PY_CHECK" "--json shape validates"
 
 # Body-match line numbers are file-absolute: opening file at reported line
-# should contain the query.
+# should contain the query. The file is <store>/<prefix>/<id>.md (IM-305:
+# the row carries `store`, never the path itself).
 PY_CHECK=$(python3 -c '
-import json, sys
+import json, os, sys
 data = json.loads(sys.stdin.read())
 hit = data[0]
-with open(hit["file"]) as f:
+path = os.path.join(hit["store"], hit["id"].rsplit("-", 1)[0], hit["id"] + ".md")
+with open(path) as f:
     lines = f.read().splitlines()
 for bm in hit["body_matches"]:
     if "concurrent" not in lines[bm["line"] - 1].lower():

@@ -23,6 +23,14 @@ zero-positional form
 with a non-TTY stdin, which used to exit 1 through an unhandled
 ``EOFError`` traceback out of the prompt). The store-commit-lock path
 surfaces the 3-7 loser-side contract unchanged.
+
+Id allocation (IM-299): the next id is picked and the file written under
+one per-prefix create lock inside ``backend.create`` (taken outside the
+store commit lock), and the file is published with an exclusive create,
+so concurrent creates in one prefix never
+share an id or overwrite each other. A create-lock timeout, or a file that
+a lock-bypassing writer landed at the allocated id, is ``concurrent-edit``
+(exit 3): retry once.
 """
 
 from __future__ import annotations
@@ -30,14 +38,10 @@ from __future__ import annotations
 import argparse
 import json as _json
 import os
-import re
 import sys
-from pathlib import Path
 
-import concurrency  # noqa: E402  (lib/ is on sys.path via the entrypoint)
+import backend  # noqa: E402  (lib/ is on sys.path via the entrypoint)
 import frontmatter as _fm  # noqa: E402
-import storeresolve  # noqa: E402
-import reindex as _reindex  # noqa: E402
 import repo as _repo  # noqa: E402
 
 from . import common
@@ -152,90 +156,11 @@ def register(subparsers):
     return p
 
 
-# --- store / legacy resolution (ported from new-issue.sh) ------------------
-
-
-def _workspace_root() -> Path:
-    env = os.environ.get("ISSUE_MGMT_ROOT")
-    if env:
-        return Path(env)
-    parent = Path.cwd().parent
-    if (parent / ".issues").is_dir():
-        return parent
-    return Path.cwd()
-
-
-def _find_project_anchor() -> Path:
-    cwd = Path.cwd()
-    for d in [cwd, *cwd.parents]:
-        if (d / ".issues").is_dir():
-            return d / ".issues"
-    return _workspace_root() / ".issues"
-
-
-def _resolve_store_root(anchor: Path, cli_store):
-    """--store -> ISSUE_STORE_ROOT -> sentinel -> None (legacy).
-
-    The one shared chain (``storeresolve``, IM-280) -- no local copy.
-    """
-    return storeresolve.resolve_store_root(anchor, cli_store)
-
-
-def _lookup_repo_prefix(store_root: Path, repo_name: str):
-    """Return the prefix for repo_name from <store>/.repos, or None."""
-    registry = store_root / ".repos"
-    if not registry.is_file():
-        return None
-    for raw in registry.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or ":" not in line:
-            continue
-        name, _, prefix = line.partition(":")
-        if name.strip() == repo_name:
-            return prefix.strip()
-    return None
-
-
-def _find_template(store_root, prefix: str) -> str:
-    """Template order: store/<PREFIX> -> store -> Homebrew share -> dev."""
-    root = Path(__file__).resolve().parents[2]
-    if store_root is not None:
-        cand = store_root / prefix / "ISSUE-TEMPLATE.md"
-        if cand.is_file():
-            return str(cand)
-        cand = store_root / "ISSUE-TEMPLATE.md"
-        if cand.is_file():
-            return str(cand)
-    cand = root / "share" / "issue-mgmt" / "ISSUE-TEMPLATE.md"
-    if cand.is_file():
-        return str(cand)
-    cand = root / "ISSUE-TEMPLATE.md"
-    if cand.is_file():
-        return str(cand)
-    return ""
-
-
-def _next_id(issues_dir: Path, prefix: str) -> str:
-    max_n = 0
-    num_re = re.compile(rf"^{re.escape(prefix)}-(\d+)$")
-    for f in issues_dir.glob(f"{prefix}-*.md"):
-        stem = f.stem
-        if stem == f"{prefix}-TEMPLATE":
-            continue
-        m = num_re.match(stem)
-        if not m:
-            continue
-        n = int(m.group(1))  # strips leading zeros
-        if n > max_n:
-            max_n = n
-    return f"{prefix}-{max_n + 1:03d}"
-
-
-def _build_issue_text(template_path, id_, title, type_, priority, today,
+def _build_issue_text(template, id_, title, type_, priority, today,
                       sections, from_file_path) -> str:
-    """Port of new-issue.sh's PYEOF body builder (byte-for-byte)."""
-    with open(template_path, encoding="utf-8") as f:
-        content = f.read()
+    """Build the new issue's text from the template text (the port of
+    new-issue.sh's PYEOF body builder, byte-for-byte)."""
+    content = template
 
     parts = content.split("---", 2)
     fm_raw = parts[1].strip() if len(parts) >= 3 else ""
@@ -411,10 +336,10 @@ def run(args) -> int:
 
 def _run_inner(args, section_pairs, from_file_staged) -> int:
     import errors as _errors
-    anchor = _find_project_anchor()
-    store_root = _resolve_store_root(anchor, args.store)
+    be = common.open_backend(args.store)
+    store_root = be.store_root
 
-    if store_root is not None:
+    if not be.legacy:
         # --- Store mode ---
         if args.repo:
             repo_name = args.repo
@@ -429,7 +354,7 @@ def _run_inner(args, section_pairs, from_file_staged) -> int:
                     prog=PROG, json_mode=args.json_mode)
                 return 1
 
-        registry_prefix = _lookup_repo_prefix(store_root, repo_name)
+        registry_prefix = be.registered_scope(repo_name)
         if not registry_prefix:
             common.emit_error(
                 _errors.PreconditionError(
@@ -440,41 +365,34 @@ def _run_inner(args, section_pairs, from_file_staged) -> int:
                 prog=PROG, json_mode=args.json_mode)
             return 1
 
-        local_prefix_file = anchor / ".prefix"
-        if local_prefix_file.is_file():
-            local_prefix = local_prefix_file.read_text(encoding="utf-8").strip()
-            if local_prefix and local_prefix != registry_prefix:
-                common.emit_error(
-                    _errors.PreconditionError(
-                        f"prefix mismatch for repo '{repo_name}': "
-                        f"registry ({store_root}/.repos) says "
-                        f"{registry_prefix}, local ({local_prefix_file}) "
-                        f"says {local_prefix}",
-                        reason="prefix-mismatch", repo=repo_name,
-                        registry=registry_prefix, local=local_prefix),
-                    prog=PROG, json_mode=args.json_mode)
-                return 1
-
-        prefix = registry_prefix
-        issues_dir = store_root / prefix
-        issues_dir.mkdir(parents=True, exist_ok=True)
-    else:
-        # --- Legacy mode ---
-        issues_dir = anchor
-        if not issues_dir.is_dir():
+        local_prefix = be.declared_scope()
+        if local_prefix and local_prefix != registry_prefix:
             common.emit_error(
                 _errors.PreconditionError(
-                    f"issues directory not found at {issues_dir}",
+                    f"prefix mismatch for repo '{repo_name}': "
+                    f"registry ({store_root}/.repos) says "
+                    f"{registry_prefix}, local ({be.anchor / '.prefix'}) "
+                    f"says {local_prefix}",
+                    reason="prefix-mismatch", repo=repo_name,
+                    registry=registry_prefix, local=local_prefix),
+                prog=PROG, json_mode=args.json_mode)
+            return 1
+
+        prefix = registry_prefix
+    else:
+        # --- Legacy mode ---
+        if not be.available(legacy_ok=True):
+            common.emit_error(
+                _errors.PreconditionError(
+                    f"issues directory not found at {be.anchor}",
                     reason="store-unresolvable"),
                 prog=PROG, json_mode=args.json_mode)
             return 1
-        prefix_file = anchor / ".prefix"
-        if prefix_file.is_file():
-            prefix = prefix_file.read_text(encoding="utf-8").strip()
-        else:
-            prefix = "ISSUE"
+        # An empty .prefix is used as written, as it always was.
+        declared = be.declared_scope()
+        prefix = declared if declared is not None else "ISSUE"
 
-    template = _find_template(store_root, prefix)
+    template = be.template(prefix)
     if not template:
         common.emit_error(
             _errors.PreconditionError(
@@ -512,69 +430,56 @@ def _run_inner(args, section_pairs, from_file_staged) -> int:
             prog=PROG, json_mode=args.json_mode)
         return 1
 
-    issue_id = _next_id(issues_dir, prefix)
-    filename = issues_dir / f"{issue_id}.md"
     today = __import__("datetime").date.today().isoformat()
+    if (not be.legacy and args.json_mode
+            and not os.environ.get("ISSUE_MGMT_NO_AUTOCOMMIT")):
+        os.environ["ISSUE_MGMT_STDERR_JSON"] = "1"
 
-    content = _build_issue_text(
-        template, issue_id, title, type_, priority, today,
-        section_pairs, from_file_staged,
-    )
+    def _render(issue_id):
+        return _build_issue_text(
+            template, issue_id, title, type_, priority, today,
+            section_pairs, from_file_staged,
+        )
 
-    no_autocommit_env = bool(os.environ.get("ISSUE_MGMT_NO_AUTOCOMMIT"))
-    lock_timeout = (
-        args.lock_timeout
-        if args.lock_timeout is not None
-        else concurrency.DEFAULT_LOCK_TIMEOUT
-    )
-
-    def _write_and_reindex(*, suppress_commit):
-        filename.write_text(content, encoding="utf-8")
+    def _announce(created):
         if not args.json_mode:
-            print(f"Created: {filename}")
-        if not args.no_reindex:
-            _reindex.reindex_after_mutation(
-                store_root, issues_dir,
-                suppress_commit=suppress_commit,
-                to_stderr=args.json_mode,
-            )
+            print(f"Created: {created.id}")
 
-    if store_root is not None and not no_autocommit_env:
-        rel_file = f"{prefix}/{filename.name}"
-        commit_paths = [rel_file, f"{prefix}/INDEX.md", "INDEX.md"]
-        if args.json_mode:
-            os.environ["ISSUE_MGMT_STDERR_JSON"] = "1"
-        try:
-            with concurrency.store_mutation(
-                store_root, commit_paths, f"create {issue_id}",
-                lock_timeout=lock_timeout,
-            ):
-                _write_and_reindex(suppress_commit=True)
-        except concurrency.StoreCommitError as e:
-            detail = e.git_error or e.message
-            recovery = (
-                "file is on disk; fix and rerun any mutation to recover"
-                if e.write_attempted else
-                "no changes were written; fix the store and retry"
-            )
-            common.emit_error(
-                _errors.PreconditionError(
-                    f"store commit failed: {detail}",
-                    reason="store-commit-failed", recovery=recovery),
-                prog=PROG, json_mode=args.json_mode)
-            return _errors.EXIT_PRECONDITION
-        except _errors.ContractError as e:
-            # store-commit-lock timeout -> ConcurrentEdit (exit 3), etc.
-            common.emit_error(e, prog=PROG, json_mode=args.json_mode)
-            return e.exit_code
-    else:
-        _write_and_reindex(suppress_commit=bool(no_autocommit_env))
+    # IM-299: id allocation and the write are ONE atomic backend step, so
+    # two concurrent creates can neither pick the same id nor overwrite
+    # each other.
+    try:
+        created = be.create(
+            prefix, _render,
+            reindex=not args.no_reindex,
+            lock_timeout=args.lock_timeout,
+            notices_to_stderr=args.json_mode,
+            on_written=_announce,
+        )
+    except backend.CommitError as e:
+        detail = e.git_error or e.message
+        recovery = (
+            "file is on disk; fix and rerun any mutation to recover"
+            if e.write_attempted else
+            "no changes were written; fix the store and retry"
+        )
+        common.emit_error(
+            _errors.PreconditionError(
+                f"store commit failed: {detail}",
+                reason="store-commit-failed", recovery=recovery),
+            prog=PROG, json_mode=args.json_mode)
+        return _errors.EXIT_PRECONDITION
+    except _errors.ContractError as e:
+        # create-lock or store-commit-lock timeout, or an exclusive-create
+        # collision -> ConcurrentEdit (exit 3), etc.
+        common.emit_error(e, prog=PROG, json_mode=args.json_mode)
+        return e.exit_code
 
+    issue_id = created.id
     if args.json_mode:
         obj = {
             "id": issue_id,
-            "file": os.path.abspath(str(filename)),
-            "store": str(store_root) if store_root is not None else None,
+            "store": be.store_label(),
             "prefix": prefix,
             "title": title,
             "type": type_,

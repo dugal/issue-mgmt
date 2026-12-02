@@ -40,6 +40,7 @@ Examples:
   issue cancel IM-024 --reason "superseded by IM-099"
   issue cancel IM-024 --json
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):

@@ -39,16 +39,16 @@ Run the underlying CLI with the user's arguments:
 issue create "<title>" <type> <priority> --json
 ```
 
-Capture stdout for the created path and the assigned ID. The CLI prints the created file path on success and reindexes automatically; no separate `issue admin reindex` call is needed.
+Capture stdout for the assigned ID. The `--json` object carries `id`, `store`, and `prefix` -- never a file path; plain output is `Created: <id>`. The CLI reindexes automatically; no separate `issue admin reindex` call is needed.
 
 ## Error semantics (exit codes)
 
 Contiguous 3-7 loser-side exit-code contract. Per-skill handling -- "Retry once" means: on the first occurrence, re-read fresh state and retry the operation; on a second occurrence, surface the structured error to the user and stop.
 
-- `0` -- success; print the created path and ID to the user.
+- `0` -- success; print the created ID to the user.
 - `1` -- precondition failed (store not configured, repo not registered, missing template).
 - `2` -- argument or usage error (invalid type, invalid priority, missing positional, or a `--set-section` TEXT that would fragment the new issue: an unfenced `#`/`## ` header line, or a code fence it opens and never closes; `--from-file` stays verbatim and unguarded).
-- `3` -- `concurrent-edit` on the registry, INDEX, or store-commit lock. **Retry once** with fresh state; if it fails again, surface the structured error verbatim and stop. Do not retry indefinitely.
+- `3` -- `concurrent-edit` on the create, registry, INDEX, or store-commit lock. **Retry once** with fresh state; if it fails again, surface the structured error verbatim and stop. Do not retry indefinitely.
 
 ## Structured stderr
 
@@ -66,5 +66,5 @@ Always pass `--json` on the wrapped call. On a contract error stderr carries a s
 
 - Invocation is non-interactive: positional args are required so this skill can run unattended.
 - The skill does not edit the new issue's body beyond what the template provides. To add body content, follow with `/issue-edit <id> --section "Implementation Notes" --append "..."`, or seed at create time via `issue create --set-section NAME=TEXT` / `--from-file PATH`.
-- Issue numbering is monotonic within the prefix; the CLI handles concurrent `issue create` invocations safely via the registry lock.
+- Issue numbering is monotonic within the prefix; the CLI handles concurrent `issue create` invocations safely via a per-prefix create lock.
 - Creating an issue does not claim it. Pick it up with `/issue-start <id>` when work begins.

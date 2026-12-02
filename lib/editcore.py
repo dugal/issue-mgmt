@@ -28,14 +28,12 @@ import re
 import sys
 from pathlib import Path
 
-import concurrency  # noqa: E402  (lib/ is on sys.path via the entrypoint)
 import deps  # noqa: E402
 import errors  # noqa: E402
 import frontmatter  # noqa: E402
 import graph  # noqa: E402
 import idresolve  # noqa: E402
 import lease  # noqa: E402
-import storeresolve  # noqa: E402
 
 GUARDED_FIELDS = {
     "status": "use `issue transition` to change status",
@@ -344,53 +342,6 @@ def _collect_position(anchor, *, require):
     return position
 
 
-def find_project_anchor():
-    """Walk up from cwd looking for .issues/. Falls back to workspace root.
-
-    Mirrors the bash scripts' find_project_anchor + workspace_root logic.
-    """
-    cwd = Path.cwd().resolve()
-    for d in [cwd, *cwd.parents]:
-        if (d / ".issues").is_dir():
-            return d / ".issues"
-    workspace = os.environ.get("ISSUE_MGMT_ROOT")
-    if workspace:
-        return Path(workspace) / ".issues"
-    parent = cwd.parent
-    if (parent / ".issues").is_dir():
-        return parent / ".issues"
-    return cwd / ".issues"
-
-
-def resolve_store_root(anchor, cli_store=None):
-    """Return Path of the store root, or None when legacy mode applies.
-
-    Thin alias over the one shared chain (``storeresolve``, IM-280); the
-    optional ``cli_store`` carries a verb's ``--store`` flag, which earlier
-    callers handled themselves before calling this.
-    """
-    return storeresolve.resolve_store_root(anchor, cli_store)
-
-
-def resolve_issue_paths(issue_id, *, emit_note=None):
-    """Return (issue_file, lock_path, store_root_or_None, anchor).
-
-    Thin wrapper over ``idresolve.resolve_issue_paths``: the
-    canonicalization and path build live there, so ``IM-7`` / ``im-7`` /
-    ``IM-0007`` all resolve the on-disk file and the returned lock path is
-    always built from the canonical stem (the P2 fix). The 4-tuple return
-    shape is preserved for the earlier callers (``depcore``, tests); use
-    ``idresolve.resolve_issue_paths`` directly when the canonical id is
-    needed. Raises ValueError on a malformed id (unchanged).
-    """
-    anchor = find_project_anchor()
-    store_root = resolve_store_root(anchor)
-    result = idresolve.resolve_issue_paths(
-        issue_id, store_root, anchor, emit_note=emit_note
-    )
-    return result.as_tuple()
-
-
 def parse_set_args(sets):
     """Parse a list of '--set FIELD=VALUE' specs into [(field, value), ...]."""
     out = []
@@ -467,7 +418,7 @@ def _section_body(body_text, section_name):
 
 
 def _check_section_unchanged_since(
-    store_root, issue_file, current_body_text, section_name, ref
+    be, record, current_body_text, section_name, ref
 ):
     """Raise ConcurrentEdit if the named section's body at <ref> differs
     from its body in the current file (already read under the lock).
@@ -483,9 +434,9 @@ def _check_section_unchanged_since(
       - ConcurrentEdit ("section <name> changed since <ref>")
         propagates to the CLI as exit 3.
     """
-    rel_path = issue_file.resolve().relative_to(store_root.resolve())
+    issue_file = record.locator
     try:
-        raw = concurrency.git_show(store_root, ref, rel_path)
+        raw = be.read_at(record.id, ref)
     except ValueError as e:
         raise ValueError(f"--if-unchanged-since: {e}")
     except FileNotFoundError as e:
@@ -527,7 +478,7 @@ def _check_section_unchanged_since(
         )
 
 
-def _check_body_unchanged_since(store_root, issue_file, current_body_text, ref):
+def _check_body_unchanged_since(be, record, current_body_text, ref):
     """Raise ConcurrentEdit if the whole BODY at <ref> differs from the
     body in the current file (already read under the lock).
 
@@ -539,9 +490,9 @@ def _check_body_unchanged_since(store_root, issue_file, current_body_text, ref):
     Error classification matches the section guard: ValueError -> exit 2,
     FileNotFoundError -> exit 1, ConcurrentEdit -> exit 3.
     """
-    rel_path = issue_file.resolve().relative_to(store_root.resolve())
+    issue_file = record.locator
     try:
-        raw = concurrency.git_show(store_root, ref, rel_path)
+        raw = be.read_at(record.id, ref)
     except ValueError as e:
         raise ValueError(f"--if-unchanged-since: {e}")
     except FileNotFoundError as e:
@@ -707,117 +658,72 @@ def _check_generation_guard(fm_lines, caller_generation):
         )
 
 
-def apply_edits(
-    issue_file,
-    lock_path,
+def edit_transform(
+    be,
     sets,
     section_actions,
-    lock_timeout,
+    summary,
     *,
-    store_root=None,
-    commit_paths=None,
-    commit_message=None,
-    reindex_fn=None,
     if_unchanged_since=None,
     if_unchanged_since_section=None,
     caller_generation=None,
     dep_actions=None,
     replace_body=None,
 ):
-    """Lock + read + mutate + verify + write. Returns a summary dict.
+    """The pure mutation behind `issue edit` / `note` / `dep`.
 
-    `section_actions` is an ordered list of action tuples (see
-    `_apply_one_section_action`). All actions land under a single
-    lock + snapshot + atomic write + (optionally) store_mutation
-    commit.
-
-    When `store_root`, `commit_paths`, and `commit_message` are all
-    provided, the verify+atomic-write (and the optional reindex_fn,
-    invoked with suppress_commit=True so it does not open its own
-    commit) are wrapped in `concurrency.store_mutation`. The edit's
-    file change and the reindex's INDEX deltas land in one commit
-    named by `commit_message`.
-
-    When `if_unchanged_since` is set, after the per-issue
-    lock is held and the file has been read, fetch the
-    `if_unchanged_since_section` body at that SHA in the store repo
-    and compare to the current section body. Mismatch raises
-    ConcurrentEdit so caller-side staleness surfaces as exit 3. With
-    `if_unchanged_since_section=None` the whole body is compared
-    instead (the --replace-body-file composition).
-
-    When `replace_body` is set, the entire body below the
-    frontmatter fence is replaced with that text; `fm_lines` pass
-    through untouched (bar the `updated:` stamp). The caller enforces
-    exclusivity with section_actions; the body is opaque -- no
-    escaping-header check applies.
-
-    When `caller_generation` is set, the file's top-level
-    `claim_generation` is checked under the lock: mismatch raises
-    StaleViewError (exit 5); a matching generation > 0 whose lease has
-    expired or been released raises LeaseExpiredError (exit 7).
+    Returns a transform for ``backend.update``: it takes the record the
+    backend read under its write guard, applies every guard and edit to
+    it, and returns the new frontmatter and body. ``summary`` (a dict the
+    caller owns) is filled in with what changed. ``be`` is the backend,
+    used only to READ -- other issues for the cycle guard, the issue's
+    earlier revision for the unchanged-since check.
     """
-    today = datetime.date.today().isoformat()
-    with concurrency.flock_acquire(
-        lock_path, timeout=lock_timeout, resource=str(issue_file)
-    ):
-        snapshot = concurrency.capture_state(issue_file)
-        if snapshot.is_absent():
-            raise FileNotFoundError(str(issue_file))
-
-        fm_lines, body_text = frontmatter.read_issue(issue_file)
+    def transform(record):
+        today = datetime.date.today().isoformat()
+        fm_lines, body_text = record.fm_lines, record.body
 
         _check_generation_guard(fm_lines, caller_generation)
 
         if if_unchanged_since is not None:
             if if_unchanged_since_section is not None:
                 _check_section_unchanged_since(
-                    store_root,
-                    issue_file,
-                    body_text,
-                    if_unchanged_since_section,
-                    if_unchanged_since,
+                    be, record, body_text,
+                    if_unchanged_since_section, if_unchanged_since,
                 )
             else:
                 _check_body_unchanged_since(
-                    store_root, issue_file, body_text, if_unchanged_since
+                    be, record, body_text, if_unchanged_since
                 )
 
-        summary = {"field_changes": [], "section_actions": [],
-                   "dep_actions": [], "body_actions": []}
+        summary.update({"field_changes": [], "section_actions": [],
+                        "dep_actions": [], "body_actions": []})
 
         if dep_actions:
-            # Canonicalize dep targets against the store's real prefixes.
-            # An empty set still case-folds + int-normalizes,
-            # so legacy mode (store_root is None) is fine.
-            known_prefixes = (
-                idresolve._known_prefixes(store_root, None)
-                if store_root is not None else set()
-            )
+            # Canonicalize dep targets against the backend's real
+            # prefixes. An empty set still case-folds + int-normalizes,
+            # so legacy mode is fine.
+            known_prefixes = set() if be.legacy else be.scopes()
             summary["dep_actions"] = _apply_dep_actions(
                 fm_lines, dep_actions, known_prefixes
             )
             # Authoring-time blocks-cycle guard. A `blocks` cycle is
             # a real contradiction in the ordering graph; refuse it before
-            # the markdown write commits so the source of truth can never
-            # hold one. Pre-validate the final blocks-successor set here --
-            # before any write or commit -- and refuse with a structured
-            # precondition-failed/dependency-cycle error. Store-mode only
-            # (needs sibling issues to resolve). Only a `blocks` add can
-            # close a cycle, so the whole-store resolution is skipped
-            # otherwise.
-            if store_root is not None and any(
+            # the write so the source of truth can never hold one.
+            # Pre-validate the final blocks-successor set here and refuse
+            # with a structured precondition-failed/dependency-cycle
+            # error. Store-mode only (needs sibling issues to resolve).
+            # Only a `blocks` add can close a cycle, so the walk is
+            # skipped otherwise.
+            if not be.legacy and any(
                 a[0] == "add-dep" and a[2] == "blocks" for a in dep_actions
             ):
-                issue_id = frontmatter.get_field(fm_lines, "id") \
-                    or Path(issue_file).stem
+                issue_id = frontmatter.get_field(fm_lines, "id") or record.id
                 blocks_targets = [
                     e["to"] for e in (deps.get_deps(fm_lines) or [])
                     if e.get("type") == "blocks" and e.get("to")
                 ]
-                graph.detect_blocks_cycle(
-                    store_root, issue_id, blocks_targets
-                )
+                graph.detect_blocks_cycle(be, issue_id, blocks_targets)
 
         for field, value in sets:
             if field in GUARDED_FIELDS:
@@ -845,31 +751,70 @@ def apply_edits(
                 or summary["dep_actions"] or summary["body_actions"]):
             frontmatter.set_field(fm_lines, "updated", today)
 
-        new_text = frontmatter.serialize_issue(fm_lines, body_text)
+        return fm_lines, body_text
 
-        do_autocommit = (
-            store_root is not None
-            and commit_paths is not None
-            and commit_message is not None
-        )
-        if do_autocommit:
-            with concurrency.store_mutation(
-                store_root, commit_paths, commit_message
-            ):
-                # Hand-edit detection: someone (or some non-locking tool)
-                # touched the file between our snapshot and now.
-                concurrency.verify_unchanged(
-                    issue_file, snapshot, resource=str(issue_file)
-                )
-                concurrency.atomic_write(issue_file, new_text)
-                if reindex_fn is not None:
-                    reindex_fn(suppress_commit=True)
-        else:
-            concurrency.verify_unchanged(
-                issue_file, snapshot, resource=str(issue_file)
-            )
-            concurrency.atomic_write(issue_file, new_text)
-            if reindex_fn is not None:
-                reindex_fn(suppress_commit=False)
+    return transform
 
+
+def apply_edits(
+    be,
+    issue_id,
+    sets,
+    section_actions,
+    lock_timeout,
+    *,
+    message,
+    reindex=True,
+    notices_to_stderr=False,
+    if_unchanged_since=None,
+    if_unchanged_since_section=None,
+    caller_generation=None,
+    dep_actions=None,
+    replace_body=None,
+):
+    """Apply an edit to one issue through the backend. Returns a summary
+    dict.
+
+    `section_actions` is an ordered list of action tuples (see
+    `_apply_one_section_action`). All actions land in ONE
+    ``backend.update``: the backend guards the read-modify-write, and the
+    change (with the INDEX regeneration unless ``reindex`` is False) is
+    recorded once under ``message``.
+
+    When `if_unchanged_since` is set, the `if_unchanged_since_section`
+    body at that ref is compared to the current section body. Mismatch
+    raises ConcurrentEdit so caller-side staleness surfaces as exit 3.
+    With `if_unchanged_since_section=None` the whole body is compared
+    instead (the --replace-body-file composition).
+
+    When `replace_body` is set, the entire body below the frontmatter
+    fence is replaced with that text; frontmatter passes through
+    untouched (bar the `updated:` stamp). The caller enforces exclusivity
+    with section_actions; the body is opaque -- no escaping-header check
+    applies.
+
+    When `caller_generation` is set, the issue's top-level
+    `claim_generation` is checked: mismatch raises StaleViewError
+    (exit 5); a matching generation > 0 whose lease has expired or been
+    released raises LeaseExpiredError (exit 7).
+
+    Raises ``backend.NotFound`` (a FileNotFoundError) when the issue does
+    not exist.
+    """
+    summary = {}
+    be.update(
+        issue_id,
+        edit_transform(
+            be, sets, section_actions, summary,
+            if_unchanged_since=if_unchanged_since,
+            if_unchanged_since_section=if_unchanged_since_section,
+            caller_generation=caller_generation,
+            dep_actions=dep_actions,
+            replace_body=replace_body,
+        ),
+        message=message,
+        reindex=reindex,
+        lock_timeout=lock_timeout,
+        notices_to_stderr=notices_to_stderr,
+    )
     return summary

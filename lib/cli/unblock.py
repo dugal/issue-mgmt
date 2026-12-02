@@ -41,6 +41,7 @@ Examples:
   issue unblock IM-024
   issue unblock IM-024 --to open --reason "RM-038 shipped"
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):

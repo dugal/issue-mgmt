@@ -8,10 +8,10 @@ Covers the in-process surface:
   - build_matcher dispatch + unknown-syntax error
   - parse_csv_set (None, empty, whitespace, dedup)
   - FrontmatterFilter.accepts (prefix / status / type, AND-of-fields)
-  - enumerate_issue_files: store mode (multi-prefix dirs, prefix allowlist,
+  - enumerate_search_files (storescan, search's selection): store mode (multi-prefix dirs, prefix allowlist,
     skips INDEX.md and non-prefix dirs), legacy mode (single anchor,
     prefix filter by stem, skips INDEX.md + ISSUE-TEMPLATE.md)
-  - match_issue (body + frontmatter combine, malformed-frontmatter skip)
+  - match_record (body + frontmatter combine, malformed-frontmatter skip)
   - search() integration (scan order, body_matches populated)
   - BodyMatch / IssueMatch to_dict shape
 
@@ -31,7 +31,17 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "lib"))
 
-import search  # noqa: E402  -- path set above
+import backend_local  # noqa: E402  -- path set above
+import search  # noqa: E402
+import storescan  # noqa: E402
+
+
+def enumerate_search_files(store_root, anchor, prefixes=None):
+    """The file set search/list/index walk: the shared enumerator (IM-301)
+    with search's selection."""
+    return storescan.iter_issue_files(
+        store_root, prefixes, anchor=anchor,
+    )
 
 
 def write_issue(path, fm, body=""):
@@ -292,7 +302,7 @@ class TestFrontmatterFilter(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------
-# enumerate_issue_files -- store mode
+# enumerate_search_files (storescan + search's selection) -- store mode
 # ----------------------------------------------------------------------
 
 
@@ -316,30 +326,30 @@ class TestEnumerateStoreMode(unittest.TestCase):
         shutil.rmtree(self.store, ignore_errors=True)
 
     def test_lists_all_prefix_dirs_when_no_filter(self):
-        files = list(search.enumerate_issue_files(self.store, None))
+        files = list(enumerate_search_files(self.store, None))
         ids = sorted(f.stem for f in files)
         self.assertEqual(ids, ["DOUG-001", "IM-001", "IM-002", "RM-001"])
 
     def test_prefix_filter_scopes_scan(self):
-        files = list(search.enumerate_issue_files(self.store, None, {"IM", "DOUG"}))
+        files = list(enumerate_search_files(self.store, None, {"IM", "DOUG"}))
         ids = sorted(f.stem for f in files)
         self.assertEqual(ids, ["DOUG-001", "IM-001", "IM-002"])
 
     def test_skips_non_prefix_dirs(self):
-        files = list(search.enumerate_issue_files(self.store, None))
+        files = list(enumerate_search_files(self.store, None))
         self.assertFalse(any("lowercase" in str(f) for f in files))
 
     def test_skips_index_md_in_prefix_dirs(self):
-        files = list(search.enumerate_issue_files(self.store, None))
+        files = list(enumerate_search_files(self.store, None))
         self.assertFalse(any(f.name == "INDEX.md" for f in files))
 
     def test_missing_store_root_yields_nothing(self):
         gone = self.store / "does-not-exist"
-        self.assertEqual(list(search.enumerate_issue_files(gone, None)), [])
+        self.assertEqual(list(enumerate_search_files(gone, None)), [])
 
 
 # ----------------------------------------------------------------------
-# enumerate_issue_files -- legacy mode
+# enumerate_search_files (storescan + search's selection) -- legacy mode
 # ----------------------------------------------------------------------
 
 
@@ -355,27 +365,27 @@ class TestEnumerateLegacyMode(unittest.TestCase):
         shutil.rmtree(self.anchor, ignore_errors=True)
 
     def test_lists_all_md_files_when_no_filter(self):
-        files = list(search.enumerate_issue_files(None, self.anchor))
+        files = list(enumerate_search_files(None, self.anchor))
         ids = sorted(f.stem for f in files)
         self.assertEqual(ids, ["DOUG-001", "IM-001", "IM-002"])
 
     def test_prefix_filter_by_stem(self):
-        files = list(search.enumerate_issue_files(None, self.anchor, {"IM"}))
+        files = list(enumerate_search_files(None, self.anchor, {"IM"}))
         ids = sorted(f.stem for f in files)
         self.assertEqual(ids, ["IM-001", "IM-002"])
 
     def test_skips_template_and_index(self):
-        files = list(search.enumerate_issue_files(None, self.anchor))
+        files = list(enumerate_search_files(None, self.anchor))
         self.assertFalse(any(f.name == "INDEX.md" for f in files))
         self.assertFalse(any(f.name == "ISSUE-TEMPLATE.md" for f in files))
 
     def test_missing_anchor_yields_nothing(self):
         gone = self.anchor / "does-not-exist"
-        self.assertEqual(list(search.enumerate_issue_files(None, gone)), [])
+        self.assertEqual(list(enumerate_search_files(None, gone)), [])
 
 
 # ----------------------------------------------------------------------
-# match_issue + search()
+# match_record + search()
 # ----------------------------------------------------------------------
 
 
@@ -404,14 +414,14 @@ class TestMatchAndSearch(unittest.TestCase):
     def test_body_filter_only(self):
         matcher = search.build_matcher("substring", "concurrent")
         ff = search.FrontmatterFilter()
-        results = search.search(self.store, None, matcher, ff)
+        results = search.search(backend_local.LocalBackend(self.store, None), matcher, ff)
         self.assertEqual([m.id for m in results], ["DOUG-001", "IM-001"])
         self.assertTrue(all(len(m.body_matches) > 0 for m in results))
 
     def test_frontmatter_only(self):
         matcher = search.build_matcher("substring", "")
         ff = search.FrontmatterFilter(types={"bug"})
-        results = search.search(self.store, None, matcher, ff)
+        results = search.search(backend_local.LocalBackend(self.store, None), matcher, ff)
         self.assertEqual([m.id for m in results], ["DOUG-001", "IM-001"])
         # No body_matches because matcher is no-op
         self.assertTrue(all(m.body_matches == [] for m in results))
@@ -419,36 +429,38 @@ class TestMatchAndSearch(unittest.TestCase):
     def test_body_and_frontmatter_and(self):
         matcher = search.build_matcher("substring", "concurrent")
         ff = search.FrontmatterFilter(statuses={"open"})
-        results = search.search(self.store, None, matcher, ff)
+        results = search.search(backend_local.LocalBackend(self.store, None), matcher, ff)
         self.assertEqual([m.id for m in results], ["IM-001"])
 
     def test_prefix_filter_scopes_scan(self):
         matcher = search.build_matcher("substring", "concurrent")
         ff = search.FrontmatterFilter(prefixes={"IM"})
-        results = search.search(self.store, None, matcher, ff)
+        results = search.search(backend_local.LocalBackend(self.store, None), matcher, ff)
         self.assertEqual([m.id for m in results], ["IM-001"])
 
     def test_no_match_returns_empty(self):
         matcher = search.build_matcher("substring", "xyzzy")
         ff = search.FrontmatterFilter()
-        self.assertEqual(search.search(self.store, None, matcher, ff), [])
+        self.assertEqual(search.search(backend_local.LocalBackend(self.store, None), matcher, ff), [])
 
     def test_malformed_frontmatter_is_skipped(self):
         bad = self.store / "IM" / "IM-003.md"
         bad.write_text("no frontmatter here at all", encoding="utf-8")
         matcher = search.build_matcher("substring", "")
         ff = search.FrontmatterFilter()
-        results = search.search(self.store, None, matcher, ff)
+        results = search.search(backend_local.LocalBackend(self.store, None), matcher, ff)
         # Three valid files; the bad one is silently dropped
         self.assertEqual([m.id for m in results], ["DOUG-001", "IM-001", "IM-002"])
 
-    def test_match_issue_populates_all_fields(self):
+    def test_match_record_populates_all_fields(self):
         matcher = search.build_matcher("substring", "concurrent")
         ff = search.FrontmatterFilter()
         path = self.store / "IM" / "IM-001.md"
-        m = search.match_issue(path, matcher, ff)
+        record = backend_local.LocalBackend(self.store, None).get(path.stem)
+        m = search.match_record(record, matcher, ff, str(self.store))
         self.assertIsNotNone(m)
         self.assertEqual(m.id, "IM-001")
+        self.assertEqual(m.store, str(self.store))
         self.assertEqual(m.status, "open")
         self.assertEqual(m.type, "bug")
         self.assertEqual(m.priority, "medium")
@@ -485,7 +497,8 @@ class TestTitleSearch(unittest.TestCase):
     def _search(self, query, syntax="substring"):
         matcher = search.build_matcher(syntax, query)
         return search.search(
-            self.store, None, matcher, search.FrontmatterFilter()
+            backend_local.LocalBackend(self.store, None), matcher,
+            search.FrontmatterFilter()
         )
 
     def test_title_only_term_is_found(self):
@@ -518,7 +531,8 @@ class TestTitleSearch(unittest.TestCase):
     def test_empty_query_never_sets_title_match(self):
         matcher = search.build_matcher("substring", "")
         results = search.search(
-            self.store, None, matcher, search.FrontmatterFilter()
+            backend_local.LocalBackend(self.store, None), matcher,
+            search.FrontmatterFilter()
         )
         self.assertTrue(all(not m.title_match for m in results))
 
@@ -536,7 +550,7 @@ class TestSerialization(unittest.TestCase):
     def test_issue_match_to_dict_shape(self):
         im = search.IssueMatch(
             id="IM-001",
-            file=Path("/tmp/IM-001.md"),
+            store="/tmp/store",
             title="T",
             status="open",
             priority="high",
@@ -546,16 +560,18 @@ class TestSerialization(unittest.TestCase):
         )
         d = im.to_dict()
         self.assertEqual(set(d.keys()), {
-            "id", "file", "title", "status", "priority", "type",
+            "id", "store", "title", "status", "priority", "type",
             "title_match", "body_matches",
         })
-        self.assertEqual(d["file"], "/tmp/IM-001.md")
+        # IM-305: the row names its store, never its own file path.
+        self.assertNotIn("file", d)
+        self.assertEqual(d["store"], "/tmp/store")
         self.assertEqual(d["title_match"], True)
         self.assertEqual(d["body_matches"], [{"line": 1, "text": "x"}])
 
     def test_issue_match_default_body_matches_empty(self):
         im = search.IssueMatch(
-            id="IM-001", file=Path("/x"), title="t",
+            id="IM-001", store="/x", title="t",
             status="open", priority="low", type="bug",
         )
         self.assertEqual(im.body_matches, [])

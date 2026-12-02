@@ -22,6 +22,7 @@ import errors  # noqa: E402
 import frontmatter  # noqa: E402  (lib/ is on sys.path via the entrypoint)
 import jsonfields  # noqa: E402
 import idresolve  # noqa: E402
+import backend  # noqa: E402
 
 from . import common
 
@@ -46,7 +47,7 @@ SURFACE_STRUCTURED_ERRORS = "converted"
 # `full_text` is null under --section/--no-body -- a requested-but-absent
 # field is simply omitted from that object's projection.
 VALID_JSON_FIELDS = (
-    "id", "file", "store", "frontmatter",
+    "id", "store", "advisory", "frontmatter",
     "sections_requested", "sections", "full_text", "error",
 )
 
@@ -63,7 +64,7 @@ Multi-id batch mode: two or more ids render each under a `=== <id> ===`
 header in text mode; --json emits a top-level array in positional order.
 Exit 1 if any id failed.
 
---json accepts an optional comma-separated field list (e.g. --json id,file)
+--json accepts an optional comma-separated field list (e.g. --json id,store)
 that projects each per-id object to those top-level fields, in the order
 given (applied inside each element of the batch array); bare --json emits the
 full shape and an unknown field name is a usage error (exit 2)."""
@@ -76,8 +77,9 @@ Examples:
   issue show ABC-123 --no-body
   issue show ABC-123 --frontmatter --section "Acceptance Criteria"
   issue show ABC-123 ABC-125 ABC-126 --json
-  issue show ABC-123 ABC-125 --json id,file
+  issue show ABC-123 ABC-125 --json id,store
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):
@@ -121,36 +123,24 @@ def register(subparsers):
 
 
 class IdError(Exception):
-    def __init__(self, message, file_label=None, store_label=None,
-                 section=None):
+    def __init__(self, message, store_label=None, section=None):
         super().__init__(message)
-        self.file_label = file_label
         self.store_label = store_label
         self.section = section
 
 
-def resolve_issue_file(issue_id, anchor, store_root, *, emit_note=None):
-    """Return (issue_file_path, file_label, store_label, canonical_id).
+def resolve_issue(issue_id, be, *, emit_note=None):
+    """Return (resolved, store_label).
 
-    Routes through ``idresolve`` so ``IM-7`` / ``im-7`` resolve the
-    on-disk file; the labels and the batch header use the canonical id.
-    Raises ValueError on a bad shape and ``errors.StoreIntegrityError`` on a
-    D2 dup-padding collision.
+    Routes through the backend's resolver so ``IM-7`` / ``im-7`` resolve
+    the stored issue; the labels and the batch header use the canonical
+    id. Raises ValueError on a bad shape and ``errors.StoreIntegrityError``
+    on a D2 dup-padding collision.
     """
     if not common.ID_RE.match(str(issue_id).strip().upper()):
         raise ValueError(f"invalid ID '{issue_id}' (expected <PREFIX>-NNN)")
-    result = idresolve.resolve_issue_paths(
-        issue_id, store_root, anchor, emit_note=emit_note
-    )
-    canonical_id = result.canonical_id
-    prefix = result.prefix
-    if store_root is not None:
-        file_label = f"{prefix}/{canonical_id}.md"
-        store_label = str(result.store_root)
-    else:
-        file_label = str(result.issue_file)
-        store_label = None
-    return result.issue_file, file_label, store_label, canonical_id
+    resolved = be.resolve(issue_id, emit_note=emit_note)
+    return resolved, be.store_label()
 
 
 def frontmatter_block(fm_lines):
@@ -202,7 +192,7 @@ def extract_section_text(body_text, name):
 
 
 def render_one_text(
-    issue_id, file_label, store_label, fm_lines, body_text,
+    issue_id, store_label, fm_lines, body_text,
     sections, want_frontmatter, no_body,
 ):
     parts = []
@@ -217,7 +207,7 @@ def render_one_text(
             if chunk is None:
                 raise IdError(
                     f"section '{name}' not found in {issue_id}",
-                    file_label, store_label, section=name,
+                    store_label, section=name,
                 )
             chunks.append(chunk.rstrip("\n"))
         section_text = "\n\n".join(chunks) + "\n"
@@ -233,12 +223,11 @@ def render_one_text(
 
 
 def render_one_json(
-    issue_id, file_label, store_label, fm_lines, body_text,
+    issue_id, store_label, fm_lines, body_text,
     sections, want_frontmatter, no_body,
 ):
     obj = {
         "id": issue_id,
-        "file": file_label,
         "store": store_label,
         "frontmatter": frontmatter_dict(fm_lines),
     }
@@ -249,7 +238,7 @@ def render_one_json(
             if chunk is None:
                 raise IdError(
                     f"section '{name}' not found in {issue_id}",
-                    file_label, store_label, section=name,
+                    store_label, section=name,
                 )
             rendered[name] = chunk
         obj["sections_requested"] = list(sections)
@@ -263,7 +252,7 @@ def render_one_json(
 
 
 def process_one(
-    issue_id, anchor, store_root,
+    issue_id, be,
     sections, want_frontmatter, no_body, json_mode,
 ):
     """Render one id. Returns (True, payload) or (False, ContractError).
@@ -280,8 +269,8 @@ def process_one(
         print(f"issue show: resolved {before} -> {after}", file=sys.stderr)
 
     try:
-        issue_file, file_label, store_label, canonical_id = resolve_issue_file(
-            issue_id, anchor, store_root, emit_note=_note
+        resolved, store_label = resolve_issue(
+            issue_id, be, emit_note=_note
         )
     except ValueError as e:
         return False, errors.PreconditionError(
@@ -289,37 +278,37 @@ def process_one(
     except errors.StoreIntegrityError as e:
         # The typed error already names every colliding file in its fields.
         return False, e
-    issue_id = canonical_id
-
-    if not issue_file.is_file():
-        return False, errors.NotFoundError(
-            f"issue file not found: {issue_file}",
-            id=issue_id, file=file_label, store=store_label,
-        )
+    issue_id = resolved.id
 
     try:
-        fm_lines, body_text = frontmatter.read_issue(issue_file)
+        record = be.get(issue_id)
+        fm_lines, body_text = record.fm_lines, record.body
+    except backend.NotFound:
+        return False, errors.NotFoundError(
+            f"issue file not found: {resolved.locator}",
+            id=issue_id, store=store_label,
+        )
     except ValueError as e:
         return False, errors.PreconditionError(
             str(e), reason="unreadable-issue",
-            id=issue_id, file=file_label, store=store_label,
+            id=issue_id, store=store_label,
         )
 
     try:
         if json_mode:
             payload = render_one_json(
-                issue_id, file_label, store_label, fm_lines, body_text,
+                issue_id, store_label, fm_lines, body_text,
                 sections, want_frontmatter, no_body,
             )
         else:
             payload = render_one_text(
-                issue_id, file_label, store_label, fm_lines, body_text,
+                issue_id, store_label, fm_lines, body_text,
                 sections, want_frontmatter, no_body,
             )
     except IdError as e:
         return False, errors.NotFoundError(
             str(e), id=issue_id, section=e.section,
-            file=e.file_label, store=e.store_label,
+            store=e.store_label,
         )
 
     return True, payload
@@ -346,7 +335,7 @@ def run(args) -> int:
 
     for issue_id in args.ids:
         # Case-insensitive shape check; canonicalization happens in
-        # process_one -> resolve_issue_file.
+        # process_one -> resolve_issue.
         if idresolve.split_id(issue_id) is None:
             common.emit_error(
                 errors.UsageError(
@@ -356,14 +345,30 @@ def run(args) -> int:
                 prog=prog, json_mode=json_mode)
             return errors.EXIT_USAGE
 
-    anchor = common.find_project_anchor()
-    store_root = common.resolve_store_root(anchor, args.store)
-    rc = common.require_store(store_root, prog=prog, json_mode=json_mode,
-                              legacy_anchor=anchor)
+    be = common.open_backend(args.store)
+    rc = common.require_store(be, prog=prog, json_mode=json_mode,
+                              legacy_ok=True)
     if rc is not None:
         return rc
 
     multi = len(args.ids) > 1
+
+    # Reading a named section needs addressable sections; a whole-file
+    # read is core (IM-304).
+    advisory, rc = common.require_capabilities(
+        be, ("body.sections",) if args.sections else (),
+        prog=prog, json_mode=json_mode)
+    if rc is not None:
+        return rc
+
+    def _with_advisory(obj):
+        # `advisory` sits beside `store` in every per-id object.
+        out = {}
+        for key, value in obj.items():
+            out[key] = value
+            if key == "store":
+                out["advisory"] = advisory
+        return out
 
     if json_mode:
         try:
@@ -380,21 +385,21 @@ def run(args) -> int:
         any_failed = False
         for issue_id in args.ids:
             ok, payload = process_one(
-                issue_id, anchor, store_root,
+                issue_id, be,
                 args.sections, args.want_frontmatter, args.no_body,
                 json_mode=True,
             )
             if ok:
-                results.append(jsonfields.project_object(payload, fields))
+                results.append(jsonfields.project_object(
+                    _with_advisory(payload), fields))
             else:
                 any_failed = True
                 common.emit_error(payload, prog=prog, json_mode=True)
-                results.append(jsonfields.project_object({
+                results.append(jsonfields.project_object(_with_advisory({
                     "id": issue_id,
-                    "file": payload.fields.get("file"),
                     "store": payload.fields.get("store"),
                     "error": payload.message,
-                }, fields))
+                }), fields))
         if multi:
             json.dump(results, sys.stdout, indent=2, sort_keys=False)
             sys.stdout.write("\n")
@@ -407,7 +412,7 @@ def run(args) -> int:
     text_chunks = []
     for issue_id in args.ids:
         ok, payload = process_one(
-            issue_id, anchor, store_root,
+            issue_id, be,
             args.sections, args.want_frontmatter, args.no_body,
             json_mode=False,
         )

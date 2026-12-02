@@ -53,9 +53,10 @@ _EPILOG = """\
 Store-root resolution order:
   1. --store ROOT
   2. ISSUE_STORE_ROOT environment variable
-  3. <anchor>/.issues/.migrated-to-store sentinel (contents = store root)
-  4. Config file ~/.config/issue-mgmt/config, key `store_root`
-  5. Interactive prompt (unless --non-interactive). Answer is persisted
+  3. <anchor>/.issues/.backend descriptor (one line, `fs:<path>`)
+  4. <anchor>/.issues/.migrated-to-store sentinel (contents = store root)
+  5. Config file ~/.config/issue-mgmt/config, key `store_root`
+  6. Interactive prompt (unless --non-interactive). Answer is persisted
      to the config file.
 
 Repo identity:
@@ -130,7 +131,7 @@ def die_store(store_root, detail):
     verbs emit (IM-253), so one rule covers the whole surface.
     """
     raise errors.PreconditionError(detail, reason="store-unresolvable",
-                                   store=store_root)
+                                   store=storeresolve.store_display(store_root))
 
 
 def read_config_store_root():
@@ -191,7 +192,7 @@ def resolve_anchor(toplevel):
 
 
 def resolve_store_root(cli_store, anchor, non_interactive):
-    """Documented deviation from the shared 4-step chain (IM-280).
+    """Documented deviation from the shared 5-step chain (IM-280, IM-303).
 
     This verb runs BEFORE the sentinel exists (the sentinel is its output),
     so after the shared legs it falls through to the per-machine config file
@@ -202,14 +203,15 @@ def resolve_store_root(cli_store, anchor, non_interactive):
     env = os.environ.get("ISSUE_STORE_ROOT")
     if env:
         return env
-    sentinel = anchor / ".issues" / ".migrated-to-store"
-    if sentinel.is_file():
-        # A present-but-empty sentinel fails loud (IM-294) rather than
-        # being skipped toward the config leg: it is corrupt routing
-        # state, not an unconfigured project. Passing --store (or the env
-        # var) short-circuits above, and the write path below repairs the
-        # empty file.
-        return storeresolve.read_sentinel_payload(sentinel)
+    if storeresolve.has_project_routing(anchor / ".issues"):
+        # The project's own routing -- the .backend descriptor, else the
+        # sentinel (IM-303, the shared project_store_root). Corrupt
+        # routing state (an empty sentinel, IM-294; an empty or malformed
+        # descriptor; an unknown backend) fails loud rather than being
+        # skipped toward the config leg: it is not an unconfigured
+        # project. Passing --store (or the env var) short-circuits above,
+        # and the write path below repairs an empty sentinel.
+        return storeresolve.project_store_root(anchor / ".issues")
     cfg = read_config_store_root()
     if cfg:
         return cfg
@@ -555,7 +557,7 @@ def _register_project(args):
             {
                 "repo": repo_name,
                 "prefix": prefix,
-                "store": str(store_path),
+                "store": storeresolve.store_display(store_path),
                 "registry": str(registry_path),
                 "already_registered": already_registered,
                 "template_seeded": template_seeded,

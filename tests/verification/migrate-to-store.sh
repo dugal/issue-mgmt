@@ -10,7 +10,9 @@
 #   - Dry-run prints planned operations without modifying anything
 #   - Byte-identical sha256 between source and destination
 #   - Validation error aborts; nothing committed in the store
-#   - .migrated-to-store sentinel is the single source of truth
+#   - A project is migrated when it carries .issues/.backend or the
+#     .migrated-to-store sentinel; a corrupt or unknown-backend
+#     descriptor is refused, never read as unmigrated (IM-309)
 #   - Re-running against an already-migrated project is a no-op
 #     with "already migrated; sentinel at <path>"
 #   - Cross-reference integrity: every XX-NNN token resolves to a
@@ -492,6 +494,71 @@ out=$("$SCRIPT" --project "$P13" --store "$S13" --dry-run 2>&1)
 [[ "$out" == *"registry"*"ABSENT"* ]] \
     && pass "registry-absent surfaced in human output" \
     || fail "registry-absent line (out=$out)"
+
+# --- Test 25: a .backend-only project counts as migrated (IM-309) ---
+# The descriptor routes the project to a store with no sentinel present;
+# migrate must copy nothing and report the descriptor, not re-copy the
+# corpus into a store a second time.
+P14="$(mk_project p14 PI 2)"
+S14="$(mk_store s14)"
+S14_ROUTED="$(mk_store s14-routed)"
+echo "fs:$S14_ROUTED" > "$P14/.issues/.backend"
+s14_head="$(git -C "$S14" rev-parse HEAD)"
+out=$("$SCRIPT" --project "$P14" --store "$S14" 2>&1)
+rc=$?
+# COVERS: migration.tool
+[[ $rc -eq 0 && "$out" == *"already migrated; backend descriptor at "*"/p14/.issues/.backend"* ]] \
+    && pass ".backend-only project reports already migrated (rc=$rc)" \
+    || fail ".backend-only project (rc=$rc out=$out)"
+[[ ! -d "$S14/PI" && "$(git -C "$S14" rev-parse HEAD)" == "$s14_head" ]] \
+    && pass ".backend-only project: nothing copied, no store commit" \
+    || fail ".backend-only project: store was written"
+[[ ! -f "$P14/.issues/.migrated-to-store" ]] \
+    && pass ".backend-only project: no sentinel written beside the descriptor" \
+    || fail ".backend-only project: sentinel written"
+json_out=$("$SCRIPT" --project "$P14" --store "$S14" --json 2>/dev/null)
+rc=$?
+python3 -c "
+import json, sys
+d = json.loads(sys.argv[1])
+assert d['already_migrated'] is True
+assert d['routed_by'] == 'descriptor'
+assert d['routing_path'].endswith('/.issues/.backend')
+assert d['routing_content'] == 'fs:' + sys.argv[2]
+" "$json_out" "$S14_ROUTED" >/dev/null 2>&1 && [[ $rc -eq 0 ]] \
+    && pass "--json already-migrated names the descriptor (routed_by=descriptor)" \
+    || fail "--json descriptor shape (rc=$rc out=$json_out)"
+
+# --- Test 26: an empty .backend is refused, never read as unmigrated ---
+P15="$(mk_project p15 PJ 1)"
+S15="$(mk_store s15)"
+: > "$P15/.issues/.backend"
+out=$("$SCRIPT" --project "$P15" --store "$S15" 2>&1)
+rc=$?
+[[ $rc -eq 1 && "$out" == *"reason=corrupt-backend-descriptor"* ]] \
+    && pass "empty .backend refused as corrupt-backend-descriptor (rc=$rc)" \
+    || fail "empty .backend (rc=$rc out=$out)"
+[[ ! -d "$S15/PJ" && ! -f "$P15/.issues/.migrated-to-store" ]] \
+    && pass "empty .backend: nothing copied, no sentinel" \
+    || fail "empty .backend: store or sentinel written"
+json_err=$("$SCRIPT" --project "$P15" --store "$S15" --json 2>&1 >/dev/null)
+python3 -c "
+import json, sys
+d = json.loads(sys.argv[1].strip().splitlines()[-1])
+assert d['reason'] == 'corrupt-backend-descriptor', d
+" "$json_err" >/dev/null 2>&1 \
+    && pass "empty .backend --json carries a one-line JSON refusal" \
+    || fail "empty .backend --json (err=$json_err)"
+
+# --- Test 27: an unknown-backend descriptor is refused, never copied ---
+P16="$(mk_project p16 PK 1)"
+S16="$(mk_store s16)"
+echo "github:owner/repo" > "$P16/.issues/.backend"
+out=$("$SCRIPT" --project "$P16" --store "$S16" 2>&1)
+rc=$?
+[[ $rc -eq 1 && "$out" == *"reason=unknown-backend"* && ! -d "$S16/PK" ]] \
+    && pass "unknown-backend descriptor refused, nothing copied (rc=$rc)" \
+    || fail "unknown-backend descriptor (rc=$rc out=$out)"
 
 # --- Summary ---
 echo "---"

@@ -48,7 +48,7 @@ SURFACE_STRUCTURED_ERRORS = "converted"
 
 # Top-level keys of each per-commit object under `commits`; the
 # field-selection set for `--json <fields>`. Projection applies to
-# the per-commit objects; the wrapper (id, store, file) is left intact.
+# the per-commit objects; the wrapper (id, store) is left intact.
 VALID_JSON_FIELDS = ("sha", "date", "author", "subject")
 
 _DESCRIPTION = """\
@@ -77,6 +77,7 @@ Examples:
   issue history show ABC-123 --limit 5 --json
   issue history show ABC-123 --json sha,subject
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):
@@ -179,16 +180,19 @@ def run(args) -> int:
                 prog=PROG, json_mode=True)
             return errors.EXIT_USAGE
 
-    anchor = common.find_project_anchor()
-    store_root = common.resolve_store_root(anchor, args.store)
-    if store_root is None:
+    be = common.open_backend(args.store)
+    advisory, rc = common.require_capabilities(
+        be, ("history.log",), prog=PROG, json_mode=json_mode)
+    if rc is not None:
+        return rc
+    if be.legacy:
         common.emit_error(legacy_mode_error(args.id),
                           prog=PROG, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
-    store_root = store_root.expanduser().resolve()
-    if not store_root.is_dir():
-        common.emit_error(common.store_precondition_error(store_root),
+    store_root = be.resolved_store_root
+    if not be.available():
+        common.emit_error(common.store_precondition_error(be.store_root),
                           prog=PROG, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
@@ -196,34 +200,32 @@ def run(args) -> int:
         print(f"{PROG}: resolved {before} -> {after}", file=sys.stderr)
 
     try:
-        _rr = idresolve.resolve_issue_paths(
-            args.id, store_root, anchor, emit_note=_note
-        )
+        _rr = be.resolve(args.id, emit_note=_note)
     except errors.StoreIntegrityError as e:
         common.emit_error(e, prog=PROG, json_mode=json_mode)
         return e.exit_code
-    canonical_id = _rr.canonical_id
+    canonical_id = _rr.id
     rel_path = history.rel_path_for(canonical_id)
     prefix_dir = store_root / rel_path.split("/", 1)[0]
-    if not prefix_dir.is_dir():
+    if not be.has_scope(_rr.scope):
         common.emit_error(
             errors.NotFoundError(
                 f"prefix directory does not exist: {prefix_dir}",
-                id=canonical_id, store=str(store_root)),
+                id=canonical_id, store=be.store_label()),
             prog=PROG, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
     issue_file = store_root / rel_path
-    if not issue_file.is_file():
+    if not _rr.exists:
         common.emit_error(
             errors.NotFoundError(
                 f"issue file not found: {issue_file}",
-                id=canonical_id, file=rel_path, store=str(store_root)),
+                id=canonical_id, store=be.store_label()),
             prog=PROG, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
     try:
-        commits = history.git_log(store_root, rel_path, limit=limit)
+        commits = be.history_log(canonical_id, limit=limit)
     except history.HistoryError as e:
         common.emit_error(
             errors.PreconditionError(str(e), reason="git-error",
@@ -242,8 +244,8 @@ def run(args) -> int:
     if jsonfields.json_enabled(args.json_mode):
         payload = {
             "id": canonical_id,
-            "store": str(store_root),
-            "file": rel_path,
+            "store": be.store_label(),
+            "advisory": advisory,
             "commits": jsonfields.project_list(
                 (c.to_dict() for c in commits), json_fields
             ),
@@ -252,7 +254,7 @@ def run(args) -> int:
     else:
         if not commits:
             print(
-                f"{PROG}: no history for {args.id} in {store_root}",
+                f"{PROG}: no history for {args.id} in {be.store_label()}",
                 file=sys.stderr,
             )
         else:

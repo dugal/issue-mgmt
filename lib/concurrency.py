@@ -225,6 +225,64 @@ def atomic_write(path, content):
         raise
 
 
+_NO_HARDLINK_ERRNOS = frozenset(
+    e for e in (errno.EPERM, errno.ENOTSUP,
+                getattr(errno, "EOPNOTSUPP", errno.ENOTSUP),
+                errno.EXDEV, errno.EMLINK, errno.ENOSYS)
+)
+
+
+def atomic_create(path, content):
+    """Exclusive-create path with content, atomically.
+
+    Like atomic_write (temp file in the same dir -> fsync), but the temp
+    file is published with os.link, which fails with FileExistsError when
+    the target already exists -- so an existing file is never replaced and
+    a reader never sees partial content (on a filesystem without hard
+    links the fallback may briefly show an empty placeholder). The temp
+    file is always removed.
+    Used by `issue create`, whose file must never overwrite an issue that
+    already holds the id (IM-299).
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = content if isinstance(content, (bytes, bytearray)) else \
+        content.encode("utf-8")
+    fd, tmp_str = tempfile.mkstemp(
+        prefix=f".{path.name}.tmp.",
+        dir=str(path.parent),
+    )
+    tmp_path = Path(tmp_str)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            # mkstemp creates 0600; give the new issue the mode a plain
+            # open() would have (0666 & ~umask), as create always did.
+            umask = os.umask(0)
+            os.umask(umask)
+            os.fchmod(f.fileno(), 0o666 & ~umask)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp_path, path)
+        except FileExistsError:
+            raise
+        except OSError as e:
+            if e.errno not in _NO_HARDLINK_ERRNOS:
+                raise
+            # Filesystem without hard links: reserve the name with
+            # O_CREAT|O_EXCL (still exclusive), then rename the full
+            # content over the reservation (still never partial).
+            os.close(os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                             0o644))
+            os.replace(tmp_path, path)
+    finally:
+        try:
+            tmp_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
 @contextmanager
 def flock_acquire(lock_path, *, timeout=DEFAULT_LOCK_TIMEOUT,
                   poll=DEFAULT_LOCK_POLL, resource=None):
@@ -310,6 +368,27 @@ def index_lock(store_root, **kw):
 @contextmanager
 def registry_lock(store_root, **kw):
     with flock_acquire(registry_lock_path(store_root), resource=".repos", **kw):
+        yield
+
+
+def create_lock_path(issues_dir):
+    """Per-prefix id-allocation lock for `issue create` (IM-299).
+
+    Lives in the prefix directory's `.locks/` beside the per-issue locks
+    (store mode: `<store>/<PFX>/.locks/create.lock`; legacy mode:
+    `<anchor>/.locks/create.lock`), so it is untracked runtime state.
+    """
+    return Path(issues_dir) / ".locks" / "create.lock"
+
+
+@contextmanager
+def create_lock(issues_dir, **kw):
+    """Serialize id allocation + file write across `issue create` calls
+    in one prefix. Taken OUTSIDE store_mutation (lock order: create lock
+    -> store commit lock, the same outer-record / inner-commit order the
+    per-issue writers use)."""
+    with flock_acquire(create_lock_path(issues_dir),
+                       resource=f"{Path(issues_dir).name}:create", **kw):
         yield
 
 

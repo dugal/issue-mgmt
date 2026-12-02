@@ -53,7 +53,7 @@ SURFACE_GENERATION_FIELDS = ("since",)
 # Top-level keys of each per-issue object under `issues`; the field-selection
 # set for `--json <fields>`. Projection applies to the per-issue
 # objects; the wrapper (since, store, prefixes, limit) is left intact.
-VALID_JSON_FIELDS = ("id", "prefix", "file", "commit_count", "latest")
+VALID_JSON_FIELDS = ("id", "prefix", "commit_count", "latest")
 
 DEFAULT_SINCE = "7.days.ago"
 
@@ -93,6 +93,7 @@ Examples:
   issue history activity --since ""
   issue history activity --json id,commit_count
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):
@@ -202,16 +203,19 @@ def run(args) -> int:
                 prog=PROG, json_mode=True)
             return errors.EXIT_USAGE
 
-    anchor = common.find_project_anchor()
-    store_root = common.resolve_store_root(anchor, args.store)
-    if store_root is None:
+    be = common.open_backend(args.store)
+    advisory, rc = common.require_capabilities(
+        be, ("history.log",), prog=PROG, json_mode=json_mode)
+    if rc is not None:
+        return rc
+    if be.legacy:
         common.emit_error(legacy_mode_error(since or ""),
                           prog=PROG, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
-    store_root = store_root.expanduser().resolve()
-    if not store_root.is_dir():
-        common.emit_error(common.store_precondition_error(store_root),
+    store_root = be.resolved_store_root
+    if not be.available():
+        common.emit_error(common.store_precondition_error(be.store_root),
                           prog=PROG, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
@@ -221,7 +225,7 @@ def run(args) -> int:
     # diagnostic named a case-folded guess at the caller's argument rather
     # than the argument; the shared order names what was typed.
     scope, rc = common.resolve_prefix_scope(
-        args.prefix, store_root, anchor, prog=PROG,
+        args.prefix, be, prog=PROG,
         json_mode=jsonfields.json_enabled(args.json_mode),
     )
     if rc is not None:
@@ -229,10 +233,9 @@ def run(args) -> int:
     prefixes = sorted(scope) if scope else None
 
     try:
-        activities = history.git_activity(
-            store_root,
+        activities = be.activity(
             since=since,
-            prefixes=prefixes,
+            scopes=prefixes,
             limit=limit,
         )
     except history.HistoryError as e:
@@ -252,7 +255,8 @@ def run(args) -> int:
     if jsonfields.json_enabled(args.json_mode):
         payload = {
             "since": since,
-            "store": str(store_root),
+            "store": be.store_label(),
+            "advisory": advisory,
             "prefixes": prefixes,
             "limit": limit,
             "issues": jsonfields.project_list(
@@ -264,7 +268,7 @@ def run(args) -> int:
         if not activities:
             window = since if since else "all history"
             print(
-                f"{PROG}: no activity in window ({window}) in {store_root}",
+                f"{PROG}: no activity in window ({window}) in {be.store_label()}",
                 file=sys.stderr,
             )
         else:

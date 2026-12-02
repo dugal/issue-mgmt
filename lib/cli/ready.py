@@ -31,10 +31,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
-from pathlib import Path
 
 import deps  # noqa: E402
 import errors  # noqa: E402
@@ -66,7 +64,7 @@ SURFACE_STRUCTURED_ERRORS = "converted"
 #
 # `filtered_out` carries no field selection of its own: it is explanatory
 # output with a fixed two-key shape (id, reason), not a result set.
-VALID_JSON_FIELDS = ("id", "title", "prefix")
+VALID_JSON_FIELDS = ("id", "store", "title", "prefix")
 
 # Aliased to the single shared grammar in lib/idresolve.py.
 _ID_RE = idresolve.ID_RE
@@ -97,6 +95,7 @@ Examples:
   issue ready --prefix ABC,XYZ --actor claude-code-w5 --json id,title
   issue ready --prefix ABC --filtered all    # and why the rest are not
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 class NoReadyWork(errors.ContractError):
@@ -172,29 +171,17 @@ def register(subparsers):
     return p
 
 
-# --- store resolution (ported from the flat issue-ready binary) ------------
-
-
-def resolve_store_root(cli_store):
-    """The one shared chain (``storeresolve``, IM-280) -- no local copy."""
-    return common.resolve_store_root(common.find_project_anchor(), cli_store)
-
-
 def id_prefix(issue_id):
     m = _ID_RE.match(str(issue_id))
     return m.group(1) if m else None
 
 
-def sweep_store(store_root):
+def sweep_store(be):
+    """Every issue the backend holds, keyed by id, with its blocks edges."""
     records = {}
-    for path in store_root.glob("*/*.md"):
-        stem = path.stem
-        if not _ID_RE.match(stem):
-            continue
-        try:
-            fm_lines, _body = frontmatter.read_issue(path)
-        except (OSError, ValueError):
-            continue
+    for record in be.list():
+        stem = record.id
+        fm_lines = record.fm_lines
         edges = deps.get_deps(fm_lines) or []
         blocks_targets = [
             e["to"] for e in edges
@@ -243,7 +230,7 @@ def _sort_key(record):
     )
 
 
-def compute_ready(records, prefixes, actor):
+def compute_ready(records, prefixes, actor, store=None):
     candidates = sorted(
         (rec for rec in records.values()
          if rec["status"] == READY_SOURCE_STATUS
@@ -273,14 +260,19 @@ def compute_ready(records, prefixes, actor):
                     "_detail": ("claim", holder),
                 })
                 continue
+        # `store` locates the record (IM-305): <store>/<prefix>/<id>.md.
         ready.append({
-            "id": rec["id"], "title": rec["title"], "prefix": rec["prefix"],
+            "id": rec["id"], "store": store, "title": rec["title"],
+            "prefix": rec["prefix"],
         })
     return ready, filtered
 
 
-def render_json(ready, filtered, fields, show_filtered):
+def render_json(ready, filtered, fields, show_filtered, advisory=()):
     payload = {
+        # Needed capabilities the backend provides only best-effort
+        # (IM-304); unconditional, empty on a full-strength backend.
+        "advisory": list(advisory),
         "ready": jsonfields.project_list(ready, fields),
         # The key is unconditional -- output shape is a function of argv,
         # never of store state (surface.explicit-output-mode) -- and its
@@ -351,8 +343,18 @@ def run(args):
                 True)
             return errors.EXIT_USAGE
 
-    store_root = resolve_store_root(args.store)
-    rc = common.require_store(store_root, prog=prog, json_mode=json_stderr)
+    be = common.open_backend(args.store)
+    store_root = be.store_root
+    rc = common.require_store(be, prog=prog, json_mode=json_stderr)
+    if rc is not None:
+        return rc
+
+    # Readiness is computed from `blocks` edges; `--actor` reads the
+    # lease. A backend that cannot hold either cannot answer (IM-304).
+    advisory, rc = common.require_capabilities(
+        be, ("deps.blocks", "claim.lease") if args.actor is not None
+        else ("deps.blocks",),
+        prog=prog, json_mode=json_stderr)
     if rc is not None:
         return rc
 
@@ -360,14 +362,14 @@ def run(args):
     # resolver, so `--prefix im` scopes the IM prefix rather than returning
     # nothing and `--prefix IM,LI` scopes both (IM-236).
     prefixes, rc = common.resolve_prefix_scope(
-        args.prefix, store_root, None, prog=prog, json_mode=json_stderr,
+        args.prefix, be, prog=prog, json_mode=json_stderr,
     )
     if rc is not None:
         return rc
 
     # Auto-reap expired leases before computing the ready set (design 2a).
     # Best-effort; never blocks the readiness read.
-    reaped = _reap.auto_reap(store_root, prefixes=prefixes)
+    reaped = _reap.auto_reap(be, prefixes=prefixes)
     if reaped:
         # A reclaim stamps `updated:` and commits, so the INDEX rows it
         # touched are stale until the index is regenerated -- the same
@@ -375,10 +377,11 @@ def run(args):
         # when something was actually reaped, and to stderr always: this is
         # a read verb, so stdout belongs to the ready set. `start` does not
         # do this because its own claim reindexes immediately afterwards.
-        _reap.reindex_after_reap(store_root, to_stderr=True)
+        _reap.reindex_after_reap(be, to_stderr=True)
 
-    records = sweep_store(store_root)
-    ready, filtered = compute_ready(records, prefixes, args.actor)
+    records = sweep_store(be)
+    ready, filtered = compute_ready(
+        records, prefixes, args.actor, store=be.store_label())
 
     if args.limit > 0 and len(ready) > args.limit:
         suppressed = len(ready) - args.limit
@@ -391,7 +394,8 @@ def run(args):
     if text_mode:
         sys.stdout.write(render_text(ready, filtered, show_filtered))
     else:
-        sys.stdout.write(render_json(ready, filtered, fields, show_filtered))
+        sys.stdout.write(render_json(ready, filtered, fields, show_filtered,
+                                     advisory))
 
     if not ready:
         # The empty ready set is the one case where the explanation is the

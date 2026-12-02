@@ -4,11 +4,13 @@
 depcore holds the lock-free `list` reader the consolidated `issue dep list`
 verb reuses (relocated verbatim from the flat `scripts/issue-dep` binary when
 that binary became a v3.0.0 tombstone stub). `cmd_list` resolves the issue
-file via editcore.resolve_issue_paths, reads the depends_on block, and prints
+through the storage backend, reads the depends_on block, and prints
 it either as `TYPE:TARGET` lines or as JSON. It acquires no lock.
 
 Store resolution is pinned via ISSUE_STORE_ROOT (which wins the resolution
-precedence) so these tests do not depend on cwd.
+precedence) so these tests do not depend on cwd. The IM-300 class drives
+`scripts/issue dep list` against two throwaway stores to prove `--store`
+outranks ISSUE_STORE_ROOT.
 
 End-to-end `issue dep` CLI behavior lives in tests/verification/im-153-*.sh.
 
@@ -23,6 +25,7 @@ import os
 import shutil
 import sys
 import tempfile
+import subprocess
 import types
 import unittest
 from pathlib import Path
@@ -166,6 +169,54 @@ class TestCmdListJson(CmdListBase):
         self.assertEqual(rc, 0)
         doc = json.loads(buf.getvalue())
         self.assertEqual(doc["depends_on"], [])
+
+
+class TestCmdListHonorsStoreFlag(unittest.TestCase):
+    """IM-300: `issue dep list --store ROOT` reads ROOT, outranking
+    ISSUE_STORE_ROOT. Two throwaway stores hold the same id with different
+    edges; the output must come from the --store one. Driven through the
+    branch's `scripts/issue` so the argparse wiring is exercised too."""
+
+    def setUp(self):
+        self.ambient = Path(tempfile.mkdtemp(prefix="im-300-ambient-"))
+        self.flagged = Path(tempfile.mkdtemp(prefix="im-300-flagged-"))
+        for root, target in ((self.ambient, "IM-111"),
+                             (self.flagged, "IM-222")):
+            (root / "IM").mkdir(parents=True)
+            path = root / "IM" / "IM-001.md"
+            path.write_text(_ISSUE.format(id="IM-001"))
+            fm_lines, body = frontmatter.read_issue(path)
+            deps.set_deps(fm_lines, [{"to": target, "type": "blocks"}])
+            path.write_text(frontmatter.serialize_issue(fm_lines, body))
+
+    def tearDown(self):
+        shutil.rmtree(self.ambient, ignore_errors=True)
+        shutil.rmtree(self.flagged, ignore_errors=True)
+
+    def _run(self, *argv):
+        env = dict(os.environ)
+        env["ISSUE_STORE_ROOT"] = str(self.ambient)
+        return subprocess.run(
+            [str(REPO_ROOT / "scripts" / "issue"), "dep", "list", *argv],
+            capture_output=True, text=True, env=env,
+            cwd=str(self.flagged),
+        )
+
+    def test_store_flag_outranks_env(self):
+        r = self._run("IM-001", "--store", str(self.flagged))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["blocks:IM-222"])
+
+    def test_store_flag_outranks_env_json(self):
+        r = self._run("IM-001", "--store", str(self.flagged), "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["depends_on"],
+                         [{"to": "IM-222", "type": "blocks"}])
+
+    def test_without_flag_env_still_wins(self):
+        r = self._run("IM-001")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["blocks:IM-111"])
 
 
 if __name__ == "__main__":

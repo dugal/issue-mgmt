@@ -60,7 +60,6 @@ Single id:
 ```json
 {
   "id": "ABC-068",
-  "file": "IM/ABC-068.md",
   "store": "/path/to/issues-store",
   "frontmatter": {"id": "ABC-068", "title": "...", "status": "in-progress", ...},
   "sections_requested": ["Summary"],
@@ -71,7 +70,9 @@ Single id:
 
 When no `--section` is given, `sections_requested` and `sections` are omitted and `full_text` carries the body. When `--section` is given, `full_text` is null. When `--no-body` is set without `--section`, `full_text` is null and `sections` is absent.
 
-Multi-id: a top-level JSON array of the single-id object. Failure entries collapse to `{"id": ..., "error": "...", "file": ..., "store": ...}`.
+Multi-id: a top-level JSON array of the single-id object. Failure entries collapse to `{"id": ..., "error": "...", "store": ...}`.
+
+No object carries a file path. In store mode the issue is `<store>/<PREFIX>/<id>.md`; in legacy mode `store` is the `.issues/` directory and the issue is `<store>/<id>.md`.
 
 ## Error semantics
 

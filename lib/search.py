@@ -1,9 +1,9 @@
 """Search and filter primitives for issue files.
 
-Used by scripts/search-issues. Pure read-only: no locks, no writes.
-The CLI builds a Matcher from --syntax + <query>, enumerates the
-issue corpus under store or legacy mode, applies frontmatter filters,
-and asks the matcher for body matches.
+Used by `issue search` / `issue list`. Pure read-only: no locks, no
+writes. The CLI builds a Matcher from --syntax + <query>, lists the issue
+corpus through the storage backend, applies frontmatter filters, and
+asks the matcher for body matches.
 
 Public surface:
 
@@ -17,8 +17,8 @@ Public surface:
     class NoBodyFilter        -- empty query: pass-through, populates no body_matches
 
     matcher = build_matcher(syntax, query, case_sensitive=False)
-    files   = enumerate_issue_files(store_root, anchor, prefixes=None)
-    match   = match_issue(path, matcher, ff)   # IssueMatch | None
+    for record in backend.list(scopes):
+        match = match_record(record, matcher, ff, backend.store_label())
 
 Matchers expose an `is_filter` boolean so callers can short-circuit
 the body scan when no body filter is active (empty query).
@@ -39,16 +39,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Iterable, Iterator, List, Optional, Set
+from typing import Iterable, List, Optional, Set
 
 import frontmatter
 import idresolve
+import storescan
 
 # Aliased to the single shared grammar in lib/idresolve.py.
 PREFIX_RE = idresolve.PREFIX_RE
 _ID_RE = idresolve.ID_RE
-_LEGACY_SKIP = frozenset({"INDEX.md", "ISSUE-TEMPLATE.md"})
 
 
 @dataclass
@@ -63,7 +62,7 @@ class BodyMatch:
 @dataclass
 class IssueMatch:
     id: str
-    file: Path
+    store: Optional[str]
     title: str
     status: str
     priority: str
@@ -74,7 +73,7 @@ class IssueMatch:
     def to_dict(self) -> dict:
         return {
             "id": self.id,
-            "file": str(self.file),
+            "store": self.store,
             "title": self.title,
             "status": self.status,
             "priority": self.priority,
@@ -95,7 +94,7 @@ class IssueMatch:
         by hand and IM-232 updated only one.
         """
         probe = cls(
-            id="", file=Path(""), title="", status="", priority="", type="",
+            id="", store=None, title="", status="", priority="", type="",
         )
         return tuple(probe.to_dict().keys())
 
@@ -230,62 +229,18 @@ def parse_csv_set(value) -> Optional[Set[str]]:
     return parts or None
 
 
-def enumerate_issue_files(
-    store_root: Optional[Path],
-    anchor: Optional[Path],
-    prefixes: Optional[Set[str]] = None,
-) -> Iterator[Path]:
-    """Yield issue file Paths.
-
-    Store mode (store_root is not None): scan <store>/<PREFIX>/*.md
-      across every PREFIX dir whose name matches `^[A-Z][A-Z0-9]{1,7}$`.
-      Filter to `prefixes` when given.
-
-    Legacy mode (store_root is None): scan <anchor>/*.md.
-      `prefixes` filters on each file's ID prefix (split on `-`).
-    """
-    if store_root is not None:
-        if not store_root.is_dir():
-            return
-        for sub in sorted(store_root.iterdir()):
-            if not sub.is_dir():
-                continue
-            if not PREFIX_RE.match(sub.name):
-                continue
-            if prefixes is not None and sub.name not in prefixes:
-                continue
-            for f in sorted(sub.glob("*.md")):
-                if f.name in _LEGACY_SKIP:
-                    continue
-                yield f
-        return
-
-    if anchor is None or not anchor.is_dir():
-        return
-    for f in sorted(anchor.glob("*.md")):
-        if f.name in _LEGACY_SKIP:
-            continue
-        if prefixes is not None:
-            prefix = _extract_prefix(f.stem)
-            if prefix not in prefixes:
-                continue
-        yield f
-
-
-def match_issue(
-    path: Path,
+def match_record(
+    record,
     matcher,
     ff: FrontmatterFilter,
+    store: Optional[str] = None,
 ) -> Optional[IssueMatch]:
-    """Read path and return an IssueMatch when filters + matcher accept it.
+    """Return an IssueMatch when filters + matcher accept a backend record.
 
-    Files with malformed frontmatter are skipped silently (return None);
-    structural validation is `validate-issue`'s job.
+    A record whose frontmatter carries no `id` is skipped (return None);
+    structural validation is `issue admin validate`'s job.
     """
-    try:
-        fm_lines, body_text = frontmatter.read_issue(path)
-    except (OSError, ValueError):
-        return None
+    fm_lines, body_text = record.fm_lines, record.body
 
     id_value = frontmatter.get_field(fm_lines, "id")
     if not id_value:
@@ -317,7 +272,7 @@ def match_issue(
 
     return IssueMatch(
         id=id_value,
-        file=path,
+        store=store,
         title=title,
         status=frontmatter.get_field(fm_lines, "status") or "",
         priority=frontmatter.get_field(fm_lines, "priority") or "",
@@ -327,26 +282,17 @@ def match_issue(
     )
 
 
-def search(
-    store_root: Optional[Path],
-    anchor: Optional[Path],
-    matcher,
-    ff: FrontmatterFilter,
-) -> List[IssueMatch]:
-    """High-level: enumerate + match. Returns the list of matches in scan order."""
+def search(backend, matcher, ff: FrontmatterFilter) -> List[IssueMatch]:
+    """High-level: list the backend's issues in scope + match. Returns the
+    matches in the backend's listing order. Records the backend cannot
+    read are skipped silently."""
     out: List[IssueMatch] = []
-    for path in enumerate_issue_files(store_root, anchor, ff.prefixes):
-        m = match_issue(path, matcher, ff)
+    store = backend.store_label()
+    for record in backend.list(ff.prefixes):
+        m = match_record(record, matcher, ff, store)
         if m is not None:
             out.append(m)
     return out
 
 
-def _extract_prefix(id_or_stem: str) -> str:
-    m = _ID_RE.match(id_or_stem)
-    if m:
-        return m.group(1)
-    # Stem fallback: strip the trailing -NNN if present
-    if "-" in id_or_stem:
-        return id_or_stem.rsplit("-", 1)[0]
-    return id_or_stem
+_extract_prefix = storescan.stem_prefix

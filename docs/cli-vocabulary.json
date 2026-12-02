@@ -297,6 +297,7 @@
           "note": "The read verbs enumerated by the licensing requirement take an optional gh-style field list; everywhere else --json is valueless. This is the documented per-class capability the clause names, and the only value-space split on the surface that has one.",
           "value_space": "optional/single/scalar",
           "verbs": [
+            "issue capabilities",
             "issue history activity",
             "issue history at",
             "issue history search",

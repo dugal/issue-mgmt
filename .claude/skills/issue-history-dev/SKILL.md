@@ -32,7 +32,7 @@ issue history show <id> [--limit N] [--json]
 
 Internally, the CLI runs `git log --follow --format=... [-n LIMIT] -- <PREFIX>/<id>.md` inside the store root. `--follow` traces renames if the file has ever been moved.
 
-Default output is TSV: `<full-sha>\t<author-date-iso8601>\t<author>\t<subject>` newest-first. `--json` emits `{"id", "store", "file", "commits": [...]}` with `commits: []` for empty history.
+Default output is TSV: `<full-sha>\t<author-date-iso8601>\t<author>\t<subject>` newest-first. `--json` emits `{"id", "store", "commits": [...]}` with `commits: []` for empty history.
 
 ## Error semantics (exit codes)
 

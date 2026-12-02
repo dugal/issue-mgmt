@@ -21,6 +21,8 @@ from pathlib import Path
 
 import concurrency
 import frontmatter
+import storescan
+import storeresolve
 from concurrency import atomic_write
 
 STATUS_ORDER = ["in-progress", "open", "blocked", "done", "cancelled"]
@@ -31,8 +33,6 @@ STATUS_LABELS = {
     "done": "Done",
     "cancelled": "Cancelled",
 }
-
-PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]{1,7}$")
 
 _REQUIRED = ("id", "title", "type", "status", "priority", "updated")
 
@@ -147,9 +147,7 @@ def reindex_store_detail(store_root, *, suppress_commit: bool = False,
     if not store_root.is_dir():
         raise FileNotFoundError(f"store directory not found: {store_root}")
 
-    prefix_dirs = sorted(
-        d for d in store_root.iterdir() if d.is_dir() and PREFIX_RE.match(d.name)
-    )
+    prefix_dirs = storescan.prefix_dirs(store_root)
 
     def do_writes():
         aggregate = {s: [] for s in STATUS_ORDER}
@@ -158,9 +156,7 @@ def reindex_store_detail(store_root, *, suppress_commit: bool = False,
         for pdir in prefix_dirs:
             groups = {s: [] for s in STATUS_ORDER}
             count = 0
-            for f in sorted(pdir.glob("*.md")):
-                if f.name == "INDEX.md" or f.stem.endswith("-TEMPLATE"):
-                    continue
+            for f in storescan.dir_files(pdir, pdir.name):
                 fields = parse_frontmatter(f)
                 if not fields:
                     continue
@@ -213,7 +209,7 @@ def reindex_store_detail(store_root, *, suppress_commit: bool = False,
     verb = "Would reindex" if dry_run else "Reindexed"
     return {
         "mode": "store",
-        "store": str(store_root),
+        "store": storeresolve.store_display(store_root),
         "index": str(store_root / "INDEX.md"),
         "prefixes": [
             {"prefix": name, "issues": n} for name, n in per_prefix
@@ -253,9 +249,7 @@ def reindex_legacy_dir_detail(issues_dir, *, dry_run: bool = False) -> dict:
 
     groups = {s: [] for s in STATUS_ORDER}
     count = 0
-    for f in sorted(issues_dir.glob("*.md")):
-        if f.name == "INDEX.md" or f.stem.endswith("-TEMPLATE"):
-            continue
+    for f in storescan.dir_files(issues_dir):
         fields = parse_frontmatter(f)
         if not fields:
             continue

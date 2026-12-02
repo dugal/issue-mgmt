@@ -2,7 +2,8 @@
 """Unit tests for lib/migrate.py.
 
 Covers:
-  - is_migrated / read_sentinel
+  - is_migrated / read_sentinel / project_routing (the .backend
+    descriptor counts as migrated; corrupt descriptors refuse, IM-309)
   - plan_migration: prefix resolution (override > .prefix > registry),
     cross-validation mismatch detection, no-prefix-resolvable error,
     invalid prefix shape, no .issues/ dir, missing store root,
@@ -40,6 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "lib"))
 
 import concurrency  # noqa: E402
+import errors  # noqa: E402
 import migrate  # noqa: E402
 
 
@@ -151,6 +153,88 @@ class SentinelTests(MigrateTestBase):
 
 
 # --------------------------------------------------------------- planning ---
+
+class BackendDescriptorRoutingTests(MigrateTestBase):
+    """IM-309: a project routed by `.issues/.backend` is migrated.
+
+    The descriptor is the store-resolution chain's first project-local
+    leg, so a project carrying one (and no sentinel) is already routed to
+    a store; migrating it again would copy its corpus a second time.
+    Corrupt or unknown-scheme descriptors are refused exactly as
+    resolution refuses them -- never read as "unmigrated".
+    """
+
+    def _descriptor(self, text):
+        path = self.anchor / ".backend"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_fs_descriptor_counts_as_migrated(self):
+        self._descriptor(f"fs:{self.store}\n")
+        assert migrate.is_migrated(self.anchor) is True
+        routed = migrate.project_routing(self.anchor)
+        assert routed.routed_by == migrate.ROUTED_BY_DESCRIPTOR
+        assert routed.routing_path == self.anchor / ".backend"
+        assert routed.content == f"fs:{self.store}"
+
+    def test_sentinel_routing_unchanged(self):
+        (self.anchor / migrate.SENTINEL_NAME).write_text("/a/b\n", encoding="utf-8")
+        routed = migrate.project_routing(self.anchor)
+        assert routed.routed_by == migrate.ROUTED_BY_SENTINEL
+        assert routed.sentinel_path == self.anchor / migrate.SENTINEL_NAME
+        assert routed.content == "/a/b"
+
+    def test_no_routing_file_is_unmigrated(self):
+        assert migrate.project_routing(self.anchor) is None
+
+    def test_descriptor_outranks_sentinel(self):
+        self._descriptor(f"fs:{self.store}\n")
+        (self.anchor / migrate.SENTINEL_NAME).write_text("/elsewhere\n", encoding="utf-8")
+        routed = migrate.project_routing(self.anchor)
+        assert routed.routed_by == migrate.ROUTED_BY_DESCRIPTOR
+
+    def test_plan_raises_already_migrated_and_copies_nothing(self):
+        (self.anchor / ".prefix").write_text("MP\n", encoding="utf-8")
+        write_issue(self.anchor / "MP-001.md", id_="MP-001")
+        self._descriptor(f"fs:{self.store}\n")
+        before = self._store_log_oneline()
+        with self.assertRaises(migrate.AlreadyMigrated) as cm:
+            migrate.plan_migration(self.project, self.store)
+        assert cm.exception.routed_by == migrate.ROUTED_BY_DESCRIPTOR
+        assert "backend descriptor" in str(cm.exception)
+        assert not (self.store / "MP").exists()
+        assert not (self.anchor / migrate.SENTINEL_NAME).exists()
+        assert self._store_log_oneline() == before
+
+    def _assert_refused(self, reason):
+        (self.anchor / ".prefix").write_text("MP\n", encoding="utf-8")
+        write_issue(self.anchor / "MP-001.md", id_="MP-001")
+        with self.assertRaises(errors.PreconditionError) as cm:
+            migrate.plan_migration(self.project, self.store)
+        assert cm.exception.fields.get("reason") == reason, cm.exception.fields
+        with self.assertRaises(errors.PreconditionError):
+            migrate.is_migrated(self.anchor)
+        assert not (self.store / "MP").exists()
+
+    def test_empty_descriptor_refused(self):
+        self._descriptor("")
+        self._assert_refused("corrupt-backend-descriptor")
+
+    def test_malformed_descriptor_refused(self):
+        self._descriptor("no-colon-here\n")
+        self._assert_refused("corrupt-backend-descriptor")
+
+    def test_corrupt_descriptor_refused_even_beside_sentinel(self):
+        # Resolution never falls through a corrupt descriptor to the
+        # sentinel; neither does migrate.
+        self._descriptor("\n")
+        (self.anchor / migrate.SENTINEL_NAME).write_text("/a/b\n", encoding="utf-8")
+        self._assert_refused("corrupt-backend-descriptor")
+
+    def test_unknown_backend_refused(self):
+        self._descriptor("github:owner/repo\n")
+        self._assert_refused("unknown-backend")
+
 
 class PlanPrefixResolutionTests(MigrateTestBase):
     def test_prefix_from_prefix_file(self):

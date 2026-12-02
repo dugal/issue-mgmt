@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 import errors  # noqa: E402  (lib/ is on sys.path via the entrypoint)
+import storeresolve  # noqa: E402
 
 from . import common
 
@@ -241,7 +242,7 @@ def scaffold_dry_run_plan(store, template_dir, issue_template):
             die(
                 f"{store} is not a git repo and is not empty; refusing to "
                 "scaffold over existing content",
-                reason="non-empty-target", store=str(store),
+                reason="non-empty-target", store=storeresolve.store_display(store),
             )
         git_initialized = True
     plan = [(name, template_dir / name) for name in SCAFFOLD_FILES]
@@ -253,7 +254,7 @@ def scaffold_dry_run_plan(store, template_dir, issue_template):
     ]
     seeded = [n for n, a in results if a == "seeded"]
     return {
-        "store": str(store),
+        "store": storeresolve.store_display(store),
         "dry_run": True,
         "store_created": store_created,
         "git_initialized": git_initialized,
@@ -310,12 +311,12 @@ def scaffold(store, template_dir, issue_template):
     if store.exists():
         if not store.is_dir():
             die(f"{store} exists and is not a directory",
-                reason="not-a-directory", store=str(store))
+                reason="not-a-directory", store=storeresolve.store_display(store))
         if not is_git_repo(store) and not dir_is_empty(store):
             die(
                 f"{store} is not a git repo and is not empty; refusing to "
                 "scaffold over existing content",
-                reason="non-empty-target", store=str(store),
+                reason="non-empty-target", store=storeresolve.store_display(store),
             )
     else:
         store.mkdir(parents=True)
@@ -349,7 +350,7 @@ def scaffold(store, template_dir, issue_template):
 
     # --- Step 5: structured record (rendered by the caller) ---
     return {
-        "store": str(store),
+        "store": storeresolve.store_display(store),
         "dry_run": False,
         "store_created": store_created,
         "git_initialized": git_initialized,

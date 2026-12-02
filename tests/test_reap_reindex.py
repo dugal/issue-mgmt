@@ -28,8 +28,13 @@ from unittest import mock
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "lib"))
 
+import backend_local  # noqa: E402
 import reindex_core  # noqa: E402  (patched per-test)
 from cli import _reap  # noqa: E402
+
+# The reaper regenerates the index through the backend; the store path is
+# never touched because reindex_core is patched in every test.
+STORE = backend_local.LocalBackend("STORE", None)
 
 
 class TestReindexAfterReap(unittest.TestCase):
@@ -49,8 +54,8 @@ class TestReindexAfterReap(unittest.TestCase):
         ) as m:
             out = io.StringIO()
             with redirect_stdout(out):
-                _reap.reindex_after_reap("STORE")
-        m.assert_called_once_with("STORE", suppress_commit=False)
+                _reap.reindex_after_reap(STORE)
+        m.assert_called_once_with(Path("STORE"), suppress_commit=False)
         self.assertEqual(out.getvalue(), "Reindexed INDEX.md\n")
 
     def test_to_stderr_routes_the_notice_off_stdout(self):
@@ -61,7 +66,7 @@ class TestReindexAfterReap(unittest.TestCase):
         ):
             out, err = io.StringIO(), io.StringIO()
             with redirect_stdout(out), redirect_stderr(err):
-                _reap.reindex_after_reap("STORE", to_stderr=True)
+                _reap.reindex_after_reap(STORE, to_stderr=True)
         self.assertEqual(out.getvalue(), "")
         self.assertEqual(err.getvalue(), "Reindexed INDEX.md\n")
 
@@ -74,8 +79,8 @@ class TestReindexAfterReap(unittest.TestCase):
             reindex_core, "reindex_store", return_value="msg"
         ) as m:
             with redirect_stdout(io.StringIO()):
-                _reap.reindex_after_reap("STORE")
-        m.assert_called_once_with("STORE", suppress_commit=True)
+                _reap.reindex_after_reap(STORE)
+        m.assert_called_once_with(Path("STORE"), suppress_commit=True)
 
     def test_a_reindex_failure_never_reaches_the_caller(self):
         # Best-effort: the reap already committed, so an index hiccup must
@@ -85,7 +90,7 @@ class TestReindexAfterReap(unittest.TestCase):
             reindex_core, "reindex_store", side_effect=OSError("disk full")
         ):
             with redirect_stdout(io.StringIO()):
-                _reap.reindex_after_reap("STORE")  # must not raise
+                _reap.reindex_after_reap(STORE)  # must not raise
 
 
 if __name__ == "__main__":

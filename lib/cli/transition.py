@@ -27,16 +27,12 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
-import os
 import sys
-from pathlib import Path
 
-import concurrency  # noqa: E402  (lib/ is on sys.path via the entrypoint)
+import backend  # noqa: E402  (lib/ is on sys.path via the entrypoint)
 import errors  # noqa: E402
 import frontmatter  # noqa: E402
-import idresolve  # noqa: E402
 import lease  # noqa: E402
-import reindex  # noqa: E402
 
 from . import common
 
@@ -124,6 +120,7 @@ Examples:
   issue transition ABC-123 --renew --claim-generation 8
   issue transition ABC-123 --release
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 class IllegalTransition(Exception):
@@ -177,46 +174,6 @@ def register(subparsers):
     common.structured_parser_errors(p)
     p.set_defaults(_run=run)
     return p
-
-
-# --- path resolution -------------------------------------------------------
-
-
-def resolve_paths(issue_id, store, *, emit_note=None):
-    """Return (issue_file, lock_path, store_root, anchor, canonical_id).
-
-    Store-root resolution goes through the shared ``common`` helpers so
-    every verb resolves identically (design 4.Q4); id/prefix
-    canonicalization and the path build go through ``idresolve``,
-    so ``IM-7`` / ``im-7`` resolve the on-disk file and the lock path is
-    built from the canonical stem (the P2 fix). Raises ValueError on a
-    malformed id -- surfaced by the caller as exit 2 -- and
-    ``errors.StoreIntegrityError`` (exit 1) on a D2 dup-padding collision.
-    """
-    anchor = common.find_project_anchor()
-    store_root = common.resolve_store_root(anchor, store)
-    result = idresolve.resolve_issue_paths(
-        issue_id, store_root, anchor, emit_note=emit_note
-    )
-    return (
-        result.issue_file, result.lock_path, result.store_root,
-        result.anchor, result.canonical_id,
-    )
-
-
-def run_reindex(store_root, anchor, *, suppress_commit=False, to_stderr=False):
-    """Regenerate INDEX.md in-process via the WP0 seam.
-
-    Honors ISSUE_MGMT_NO_AUTOCOMMIT the way the flat subprocess path did
-    through env inheritance: when set, the reindex writes but opens no
-    commit of its own (an outer mutation owns the commit).
-    """
-    if os.environ.get("ISSUE_MGMT_NO_AUTOCOMMIT"):
-        suppress_commit = True
-    reindex.reindex_after_mutation(
-        store_root, anchor, suppress_commit=suppress_commit,
-        to_stderr=to_stderr,
-    )
 
 
 # --- note helpers (ported verbatim) ----------------------------------------
@@ -274,58 +231,49 @@ def check_generation_guard(fm_lines, caller_generation, *, require_active):
         )
 
 
-def _do_write(issue_file, snapshot, new_text, *, do_autocommit,
-              store_root, commit_paths, commit_message, reindex_fn):
-    """Shared verify + atomic-write + (optional) commit + reindex block.
-
-    Byte-identical to the two copies in the flat binary: when autocommit
-    is on the write and the in-mutation reindex land in one commit named
-    by commit_message; otherwise both run bare.
-    """
-    if do_autocommit:
-        with concurrency.store_mutation(store_root, commit_paths, commit_message):
-            concurrency.verify_unchanged(
-                issue_file, snapshot, resource=str(issue_file)
-            )
-            concurrency.atomic_write(issue_file, new_text)
-            if reindex_fn is not None:
-                reindex_fn(suppress_commit=True)
-    else:
-        concurrency.verify_unchanged(
-            issue_file, snapshot, resource=str(issue_file)
+def _status_of(record):
+    current = record.field("status")
+    if current is None:
+        raise ValueError(
+            f"{record.locator}: missing 'status' field in frontmatter"
         )
-        concurrency.atomic_write(issue_file, new_text)
-        if reindex_fn is not None:
-            reindex_fn(suppress_commit=False)
+    return current
 
 
 # --- plain state transition ------------------------------------------------
 
 
-def apply_transition(issue_file, lock_path, target_state, branch, reason,
-                     lock_timeout, *, caller_generation=None, store_root=None,
-                     commit_paths=None, commit_message=None, reindex_fn=None):
-    """Lock + read + transition + verify + write. Returns (summary, text)."""
-    today = datetime.date.today().isoformat()
-    with concurrency.flock_acquire(
-        lock_path, timeout=lock_timeout, resource=str(issue_file)
-    ):
-        snapshot = concurrency.capture_state(issue_file)
-        if snapshot.is_absent():
-            raise FileNotFoundError(str(issue_file))
+def transition_message(issue_id, new_state, reason=None):
+    """The audit-log message for a state transition."""
+    msg = f"transition {issue_id} {new_state}"
+    if reason:
+        msg += f" -- {reason}"
+    return msg
 
-        fm_lines, body_text = frontmatter.read_issue(issue_file)
-        current = frontmatter.get_field(fm_lines, "status")
-        if current is None:
-            raise ValueError(
-                f"{issue_file}: missing 'status' field in frontmatter"
-            )
+
+def apply_transition(be, issue_id, target_state, branch, reason,
+                     lock_timeout, *, caller_generation=None, message=None,
+                     reindex=False, notices_to_stderr=False):
+    """Apply one state transition through the backend.
+
+    The guards and the mutation run as a pure transform inside
+    ``backend.update``; nothing is written on a same-state no-op that
+    carries neither a branch nor a reason. Returns ``(summary, text)``
+    where ``text`` is the new issue text, or None when nothing was
+    written.
+    """
+    today = datetime.date.today().isoformat()
+    out = {}
+
+    def transform(record):
+        fm_lines, body_text = record.fm_lines, record.body
+        current = _status_of(record)
 
         check_generation_guard(fm_lines, caller_generation, require_active=True)
         check_transition(current, target_state)
 
         no_op = (current == target_state)
-        summary = {
+        summary = out["summary"] = {
             "id_state_change": {
                 "old": current, "new": target_state, "no_op": no_op,
             },
@@ -335,7 +283,7 @@ def apply_transition(issue_file, lock_path, target_state, branch, reason,
         }
 
         if no_op and branch is None and reason is None:
-            return summary, None  # nothing to write
+            return None  # nothing to write
 
         if not no_op:
             frontmatter.set_field(fm_lines, "status", target_state)
@@ -365,55 +313,43 @@ def apply_transition(issue_file, lock_path, target_state, branch, reason,
             summary["note_appended"] = True
 
         frontmatter.set_field(fm_lines, "updated", today)
-        new_text = frontmatter.serialize_issue(fm_lines, body_text)
+        out["text"] = frontmatter.serialize_issue(fm_lines, body_text)
+        return fm_lines, body_text
 
-        do_autocommit = (
-            store_root is not None
-            and commit_paths is not None
-            and commit_message is not None
-        )
-        _do_write(
-            issue_file, snapshot, new_text,
-            do_autocommit=do_autocommit, store_root=store_root,
-            commit_paths=commit_paths, commit_message=commit_message,
-            reindex_fn=reindex_fn,
-        )
-
-    return summary, new_text
+    be.update(
+        issue_id, transform,
+        message=message or transition_message(issue_id, target_state, reason),
+        reindex=reindex, lock_timeout=lock_timeout,
+        notices_to_stderr=notices_to_stderr,
+    )
+    return out["summary"], out.get("text")
 
 
-def apply_complete(issue_file, lock_path, reason, lock_timeout, *,
-                   caller_generation=None, store_root=None, commit_paths=None,
-                   commit_message=None, reindex_fn=None):
+def apply_complete(be, issue_id, reason, lock_timeout, *,
+                   caller_generation=None, message=None, reindex=False,
+                   notices_to_stderr=False):
     """`issue complete` open -> done pass-through (design 5.5).
 
     On an `open` issue, performs open -> in-progress -> done as ONE atomic
-    operation under a single lock and a single commit, appending BOTH
-    audit lines to ## Implementation Notes. On an `in-progress` issue it
-    is a plain -> done. From `blocked`/`cancelled` it defers to the strict
-    D11 matrix (IllegalTransition, exit 2). The `transition` primitive is
-    never taught open -> done; only this convenience verb papers over the
-    two-step (the #1 usage error in the session-log corpus).
+    operation -- a single ``backend.update``, so a single commit --
+    appending BOTH audit lines to ## Implementation Notes. On an
+    `in-progress` issue it is a plain -> done. From `blocked`/`cancelled`
+    it defers to the strict D11 matrix (IllegalTransition, exit 2). The
+    `transition` primitive is never taught open -> done; only this
+    convenience verb papers over the two-step (the #1 usage error in the
+    session-log corpus).
     """
     today = datetime.date.today().isoformat()
-    with concurrency.flock_acquire(
-        lock_path, timeout=lock_timeout, resource=str(issue_file)
-    ):
-        snapshot = concurrency.capture_state(issue_file)
-        if snapshot.is_absent():
-            raise FileNotFoundError(str(issue_file))
+    out = {}
 
-        fm_lines, body_text = frontmatter.read_issue(issue_file)
-        current = frontmatter.get_field(fm_lines, "status")
-        if current is None:
-            raise ValueError(
-                f"{issue_file}: missing 'status' field in frontmatter"
-            )
+    def transform(record):
+        fm_lines, body_text = record.fm_lines, record.body
+        current = _status_of(record)
 
         check_generation_guard(fm_lines, caller_generation, require_active=True)
 
         passthrough = (current == "open")
-        summary = {
+        summary = out["summary"] = {
             "id_state_change": {
                 "old": current, "new": "done", "no_op": current == "done",
             },
@@ -425,7 +361,7 @@ def apply_complete(issue_file, lock_path, reason, lock_timeout, *,
 
         if current == "done":
             if reason is None:
-                return summary, None  # same-state no-op, nothing to write
+                return None  # same-state no-op, nothing to write
             body_text = append_transition_note(
                 body_text, today, current, "done", reason
             )
@@ -458,21 +394,16 @@ def apply_complete(issue_file, lock_path, reason, lock_timeout, *,
             summary["branch_change"] = {"old": old_branch, "new": ""}
 
         frontmatter.set_field(fm_lines, "updated", today)
-        new_text = frontmatter.serialize_issue(fm_lines, body_text)
+        out["text"] = frontmatter.serialize_issue(fm_lines, body_text)
+        return fm_lines, body_text
 
-        do_autocommit = (
-            store_root is not None
-            and commit_paths is not None
-            and commit_message is not None
-        )
-        _do_write(
-            issue_file, snapshot, new_text,
-            do_autocommit=do_autocommit, store_root=store_root,
-            commit_paths=commit_paths, commit_message=commit_message,
-            reindex_fn=reindex_fn,
-        )
-
-    return summary, new_text
+    be.update(
+        issue_id, transform,
+        message=message or transition_message(issue_id, "done", reason),
+        reindex=reindex, lock_timeout=lock_timeout,
+        notices_to_stderr=notices_to_stderr,
+    )
+    return out["summary"], out.get("text")
 
 
 # --- lease primitive -------------------------------------------------------
@@ -496,32 +427,24 @@ def lease_result(issue_id, fm_lines, *, no_op=False):
     }
 
 
-def apply_lease_op(issue_file, lock_path, issue_id, op, claimant, lease_ttl,
+def apply_lease_op(be, issue_id, op, claimant, lease_ttl,
                    caller_generation, lock_timeout, *, branch=None,
-                   store_root=None, commit_paths=None, commit_message=None,
-                   reindex_fn=None):
-    """Lock + read + lease mutation + verify + write.
+                   message=None, reindex=False, notices_to_stderr=False):
+    """Apply a lease mutation through the backend.
 
-    `op` is "claim", "renew", or "release". `branch` (start convenience
-    only) sets the `branch:` field in the same claim write; the primitive
-    never passes it (flat rejects --branch with a lease op).
+    `op` is "claim", "renew", or "release". The claim is a conditional
+    ``backend.update``: the transform reads `claim_generation` and the
+    lease on the record the write will replace, so two claimants cannot
+    both win. `branch` (start convenience only) sets the `branch:` field
+    in the same claim write; the primitive never passes it (flat rejects
+    --branch with a lease op).
     """
     today = datetime.date.today().isoformat()
-    with concurrency.flock_acquire(
-        lock_path, timeout=lock_timeout, resource=str(issue_file)
-    ):
-        snapshot = concurrency.capture_state(issue_file)
-        if snapshot.is_absent():
-            raise errors.IssueNotFoundError(
-                f"issue file not found: {issue_file}", issue_id=issue_id
-            )
+    out = {}
 
-        fm_lines, body_text = frontmatter.read_issue(issue_file)
-        current_status = frontmatter.get_field(fm_lines, "status")
-        if current_status is None:
-            raise ValueError(
-                f"{issue_file}: missing 'status' field in frontmatter"
-            )
+    def transform(record):
+        fm_lines, body_text = record.fm_lines, record.body
+        current_status = _status_of(record)
 
         check_generation_guard(fm_lines, caller_generation, require_active=False)
 
@@ -532,8 +455,6 @@ def apply_lease_op(issue_file, lock_path, issue_id, op, claimant, lease_ttl,
         now = lease.now_utc()
         now_ts = lease.format_ts(now)
 
-        wrote_branch = False
-
         if op == "claim":
             if active:
                 if claim.get("assignee") == claimant:
@@ -542,7 +463,9 @@ def apply_lease_op(issue_file, lock_path, issue_id, op, claimant, lease_ttl,
                     # it (the claim itself is a no-op, but the branch may
                     # be new); otherwise nothing to write.
                     if branch is None:
-                        return lease_result(issue_id, fm_lines, no_op=True)
+                        out["result"] = lease_result(
+                            issue_id, fm_lines, no_op=True)
+                        return None
                 else:
                     raise errors.LostRaceError(
                         "claim held by another actor",
@@ -594,7 +517,8 @@ def apply_lease_op(issue_file, lock_path, issue_id, op, claimant, lease_ttl,
             lease.set_lease_until(fm_lines, until_ts)
         elif op == "release":
             if claim is None:
-                return lease_result(issue_id, fm_lines, no_op=True)
+                out["result"] = lease_result(issue_id, fm_lines, no_op=True)
+                return None
             body_text = append_note_line(
                 body_text,
                 f"{today}: claim: released (was {claim.get('assignee')}, "
@@ -606,24 +530,22 @@ def apply_lease_op(issue_file, lock_path, issue_id, op, claimant, lease_ttl,
 
         if branch is not None:
             frontmatter.set_field(fm_lines, "branch", branch)
-            wrote_branch = True
 
         frontmatter.set_field(fm_lines, "updated", today)
-        new_text = frontmatter.serialize_issue(fm_lines, body_text)
+        out["result"] = lease_result(issue_id, fm_lines, no_op=False)
+        return fm_lines, body_text
 
-        do_autocommit = (
-            store_root is not None
-            and commit_paths is not None
-            and commit_message is not None
+    try:
+        be.update(
+            issue_id, transform, message=message or f"{op} {issue_id}",
+            reindex=reindex, lock_timeout=lock_timeout,
+            notices_to_stderr=notices_to_stderr,
         )
-        _do_write(
-            issue_file, snapshot, new_text,
-            do_autocommit=do_autocommit, store_root=store_root,
-            commit_paths=commit_paths, commit_message=commit_message,
-            reindex_fn=reindex_fn,
+    except backend.NotFound as e:
+        raise errors.IssueNotFoundError(
+            f"issue file not found: {e}", issue_id=issue_id
         )
-
-        return lease_result(issue_id, fm_lines, no_op=False)
+    return out["result"]
 
 
 def format_lease_human(op, result):
@@ -660,7 +582,7 @@ def format_lease_human(op, result):
 
 
 def _store_commit_error(e):
-    """Wrap a concurrency.StoreCommitError into the branchable payload.
+    """Wrap the backend's CommitError into the branchable payload.
 
     IM-260: StoreCommitError predates the ContractError hierarchy and
     renders prose; the verbs own the conversion so the shared concurrency
@@ -681,32 +603,26 @@ def _store_commit_error(e):
 
 
 
-def _commit_plan(issue_id, store_root, issue_file, autocommit_enabled,
-                 *, lease_op, new_state, reason):
-    """Compute (commit_paths, commit_message) for one mutation, byte-for-
-    byte as the flat binary did. Returns (None, None) when autocommit is
-    off (legacy mode or ISSUE_MGMT_NO_AUTOCOMMIT)."""
-    if not autocommit_enabled:
-        return None, None
-    m = common.ID_RE.match(issue_id)
-    prefix = m.group(1)
-    store_resolved = store_root.resolve()
-    issue_rel = issue_file.resolve().relative_to(store_resolved)
-    index_paths = [issue_rel, Path(prefix) / "INDEX.md", Path("INDEX.md")]
-    if lease_op in ("renew", "release"):
-        # The index paths ride along here too, since IM-271 made these two
-        # ops reindex like every other mutation. Omitting them would leave
-        # the regenerated INDEX.md uncommitted in the working tree until
-        # some later mutation's catchup sweep claimed it under a generic
-        # message -- the clean-tree half of
-        # `concurrency.auto-commit-per-mutation`.
-        return index_paths, f"{lease_op} {issue_id}"
-    if lease_op == "claim":
-        return index_paths, f"claim {issue_id}"
-    msg = f"transition {issue_id} {new_state}"
-    if reason:
-        msg += f" -- {reason}"
-    return index_paths, msg
+def _resolve(be, issue_id, *, prog, json_mode):
+    """Canonicalize the typed id through the backend.
+
+    Returns ``(resolved, None)``, or ``(None, exit_code)`` after emitting
+    the branchable error: a malformed id is a usage error (exit 2), an
+    ambiguous one a store-integrity error (exit 1).
+    """
+    def _note(before, after):
+        print(f"{prog}: resolved {before} -> {after}", file=sys.stderr)
+
+    try:
+        return be.resolve(issue_id, emit_note=_note), None
+    except ValueError as e:
+        common.emit_error(
+            errors.UsageError(str(e), reason="invalid-id", id=str(issue_id)),
+            prog=prog, json_mode=json_mode)
+        return None, errors.EXIT_USAGE
+    except errors.StoreIntegrityError as e:
+        common.emit_error(e, prog=prog, json_mode=json_mode)
+        return None, e.exit_code
 
 
 def _execute_transition(issue_id, new_state, *, branch=None, reason=None,
@@ -714,11 +630,8 @@ def _execute_transition(issue_id, new_state, *, branch=None, reason=None,
                         no_reindex=False, lock_timeout=None, store=None,
                         prog="issue transition", complete_passthrough=False):
     """Resolve + validate + apply a plain state transition (or the
-    `complete` open -> done pass-through) with the full commit pipeline
-    and the 3-7 loser-side error contract. Returns an exit code."""
-    if lock_timeout is None:
-        lock_timeout = concurrency.DEFAULT_LOCK_TIMEOUT
-
+    `complete` open -> done pass-through) through the backend, with the
+    3-7 loser-side error contract. Returns an exit code."""
     if new_state == "blocked" and not reason:
         common.emit_error(
             errors.UsageError(
@@ -727,66 +640,46 @@ def _execute_transition(issue_id, new_state, *, branch=None, reason=None,
             prog=prog, json_mode=json_mode)
         return errors.EXIT_USAGE
 
-    def _note(before, after):
-        print(f"{prog}: resolved {before} -> {after}", file=sys.stderr)
+    be = common.open_backend(store)
+    needs = {"write.conditional"}
+    if new_state == "blocked":
+        needs.add("state.blocked")
+    if claim_generation is not None:
+        needs.add("claim.lease")
+    advisory, rc = common.require_capabilities(
+        be, needs, prog=prog, json_mode=json_mode)
+    if rc is not None:
+        return rc
+    resolved, rc = _resolve(be, issue_id, prog=prog, json_mode=json_mode)
+    if rc is not None:
+        return rc
+    issue_id = resolved.id
+    issue_file = resolved.locator
 
-    try:
-        issue_file, lock_path, store_root, anchor, issue_id = resolve_paths(
-            issue_id, store, emit_note=_note
-        )
-    except ValueError as e:
-        common.emit_error(
-            errors.UsageError(str(e), reason="invalid-id", id=str(issue_id)),
-            prog=prog, json_mode=json_mode)
-        return errors.EXIT_USAGE
-    except errors.StoreIntegrityError as e:
-        common.emit_error(e, prog=prog, json_mode=json_mode)
-        return e.exit_code
-
-    if not issue_file.exists():
+    if not resolved.exists:
         common.emit_error(
             errors.NotFoundError(
                 f"issue file not found: {issue_file}",
-                id=issue_id, file=str(issue_file)),
+                id=issue_id, store=be.store_label()),
             prog=prog, json_mode=json_mode)
         return errors.EXIT_PRECONDITION
 
-    autocommit_enabled = (
-        store_root is not None
-        and not os.environ.get("ISSUE_MGMT_NO_AUTOCOMMIT")
-    )
-    commit_paths, commit_message = _commit_plan(
-        issue_id, store_root, issue_file, autocommit_enabled,
-        lease_op=None, new_state=new_state, reason=reason,
-    )
-
     reindex_wanted = not no_reindex
-    reindex_fn = None
-    in_mutation_reindex_ran = [False]
-    if reindex_wanted:
-        def reindex_fn(*, suppress_commit=False):
-            in_mutation_reindex_ran[0] = True
-            run_reindex(store_root, anchor, suppress_commit=suppress_commit,
-                        to_stderr=json_mode)
-
     try:
         if complete_passthrough:
-            summary, _ = apply_complete(
-                issue_file, lock_path, reason, lock_timeout,
+            summary, text = apply_complete(
+                be, issue_id, reason, lock_timeout,
                 caller_generation=claim_generation,
-                store_root=store_root if autocommit_enabled else None,
-                commit_paths=commit_paths, commit_message=commit_message,
-                reindex_fn=reindex_fn,
+                message=transition_message(issue_id, new_state, reason),
+                reindex=reindex_wanted, notices_to_stderr=json_mode,
             )
         else:
-            summary, _ = apply_transition(
-                issue_file, lock_path, new_state, branch, reason, lock_timeout,
+            summary, text = apply_transition(
+                be, issue_id, new_state, branch, reason, lock_timeout,
                 caller_generation=claim_generation,
-                store_root=store_root if autocommit_enabled else None,
-                commit_paths=commit_paths, commit_message=commit_message,
-                reindex_fn=reindex_fn,
+                reindex=reindex_wanted, notices_to_stderr=json_mode,
             )
-    except concurrency.StoreCommitError as e:
+    except backend.CommitError as e:
         common.emit_error(_store_commit_error(e), prog=prog,
                           json_mode=json_mode)
         return errors.EXIT_PRECONDITION
@@ -815,13 +708,16 @@ def _execute_transition(issue_id, new_state, *, branch=None, reason=None,
 
     if json_mode:
         json.dump(
-            {"file": str(issue_file), "id": issue_id, "changes": summary},
+            {"id": issue_id, "store": be.store_label(),
+             "advisory": advisory, "changes": summary},
             sys.stdout, indent=2, sort_keys=False,
         )
         sys.stdout.write("\n")
 
-    if reindex_wanted and not in_mutation_reindex_ran[0]:
-        run_reindex(store_root, anchor, to_stderr=json_mode)
+    if reindex_wanted and text is None:
+        # A same-state no-op wrote nothing, so no reindex rode in a
+        # mutation; the index is still regenerated, as it always was.
+        be.reindex(notices_to_stderr=json_mode)
 
     return errors.EXIT_SUCCESS
 
@@ -830,68 +726,41 @@ def _execute_lease(issue_id, op, *, claimant=None, lease_ttl=None,
                    claim_generation=None, branch=None, json_mode=False,
                    no_reindex=False, lock_timeout=None, store=None,
                    prog="issue transition"):
-    """Resolve + apply a lease op (claim/renew/release) with the full
-    commit pipeline and the 3-7 contract. Returns an exit code."""
-    if lock_timeout is None:
-        lock_timeout = concurrency.DEFAULT_LOCK_TIMEOUT
+    """Resolve + apply a lease op (claim/renew/release) through the
+    backend, with the 3-7 contract. Returns an exit code."""
+    be = common.open_backend(store)
+    advisory, rc = common.require_capabilities(
+        be, ("write.conditional", "claim.lease"), prog=prog, json_mode=json_mode)
+    if rc is not None:
+        return rc
+    resolved, rc = _resolve(be, issue_id, prog=prog, json_mode=json_mode)
+    if rc is not None:
+        return rc
+    issue_id = resolved.id
 
-    def _note(before, after):
-        print(f"{prog}: resolved {before} -> {after}", file=sys.stderr)
-
-    try:
-        issue_file, lock_path, store_root, anchor, issue_id = resolve_paths(
-            issue_id, store, emit_note=_note
-        )
-    except ValueError as e:
-        common.emit_error(
-            errors.UsageError(str(e), reason="invalid-id", id=str(issue_id)),
-            prog=prog, json_mode=json_mode)
-        return errors.EXIT_USAGE
-    except errors.StoreIntegrityError as e:
-        common.emit_error(e, prog=prog, json_mode=json_mode)
-        return e.exit_code
-
-    if not issue_file.exists():
+    if not resolved.exists:
         e = errors.IssueNotFoundError(
-            f"issue file not found: {issue_file}", issue_id=issue_id,
+            f"issue file not found: {resolved.locator}", issue_id=issue_id,
         )
         common.emit_error(e, prog=prog, json_mode=json_mode)
         return e.exit_code
-
-    autocommit_enabled = (
-        store_root is not None
-        and not os.environ.get("ISSUE_MGMT_NO_AUTOCOMMIT")
-    )
-    commit_paths, commit_message = _commit_plan(
-        issue_id, store_root, issue_file, autocommit_enabled,
-        lease_op=op, new_state=None, reason=None,
-    )
 
     # Every lease op reindexes, renew and release included. The exclusion
     # that used to sit here read "renew/release never change status, so
     # INDEX cannot go stale" -- true of the Status grouping and false of the
-    # row, because `_apply_lease` stamps `updated:` and INDEX renders an
+    # row, because the lease write stamps `updated:` and INDEX renders an
     # Updated column. Measured on 2026-11-13: a renew left the row showing
     # the pre-renew date while the file said today. Same cell of
-    # `cli.auto-reindex` as the reaper below it (IM-271); `--no-reindex` is
-    # the way to suppress it, as on every other mutating verb.
-    reindex_wanted = not no_reindex
-    reindex_fn = None
-    if reindex_wanted:
-        def reindex_fn(*, suppress_commit=False):
-            run_reindex(store_root, anchor, suppress_commit=suppress_commit,
-                        to_stderr=json_mode)
-
+    # `cli.auto-reindex` as the reaper (IM-271); `--no-reindex` is the way
+    # to suppress it, as on every other mutating verb.
     try:
         result = apply_lease_op(
-            issue_file, lock_path, issue_id, op, claimant,
+            be, issue_id, op, claimant,
             lease_ttl or lease.DEFAULT_LEASE_TTL, claim_generation, lock_timeout,
             branch=branch,
-            store_root=store_root if autocommit_enabled else None,
-            commit_paths=commit_paths, commit_message=commit_message,
-            reindex_fn=reindex_fn,
+            reindex=not no_reindex, notices_to_stderr=json_mode,
         )
-    except concurrency.StoreCommitError as e:
+    except backend.CommitError as e:
         common.emit_error(_store_commit_error(e), prog=prog,
                           json_mode=json_mode)
         return errors.EXIT_PRECONDITION
@@ -906,7 +775,12 @@ def _execute_lease(issue_id, op, *, claimant=None, lease_ttl=None,
         return errors.EXIT_PRECONDITION
 
     if json_mode:
-        json.dump(result, sys.stdout, sort_keys=False)
+        # Every verb that returns a record names where it lives as `store`
+        # (IM-305); the record's own file path is never reported.
+        payload = {"id": result["id"], "store": be.store_label(),
+                   "advisory": advisory}
+        payload.update((k, v) for k, v in result.items() if k != "id")
+        json.dump(payload, sys.stdout, sort_keys=False)
         sys.stdout.write("\n")
     else:
         print(format_lease_human(op, result))

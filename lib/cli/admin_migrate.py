@@ -63,9 +63,14 @@ Prefix resolution when --prefix is not given:
   one source disagrees.
 
 Idempotency:
-  If `<project>/.issues/.migrated-to-store` already exists, exit 0
-  with `already migrated; sentinel at <path>`. The sentinel is the
-  single source of truth for "migrated" -- absent means not migrated.
+  A project is migrated when it carries either routing file the store
+  resolution chain reads: `<project>/.issues/.backend` (checked first)
+  or `<project>/.issues/.migrated-to-store`. Then the tool copies
+  nothing and exits 0 with `already migrated; backend descriptor at
+  <path>` or `already migrated; sentinel at <path>`. An empty,
+  malformed, or unknown-backend descriptor is refused (exit 1,
+  reason=corrupt-backend-descriptor / unknown-backend), as resolution
+  refuses it -- never read as "not migrated".
 
   If the sentinel is absent but issue files for the prefix already
   exist in the store (signature of a prior crash between the
@@ -133,10 +138,11 @@ def read_config_store_root():
 
 
 def resolve_store_root(cli_store):
-    """Documented deviation from the shared 4-step chain (IM-280).
+    """Documented deviation from the shared 5-step chain (IM-280, IM-303).
 
     Migration targets a project that is not yet migrated, so there is no
-    sentinel leg by construction; after --store and ISSUE_STORE_ROOT it
+    project-local leg (neither the .backend descriptor nor the sentinel)
+    by construction; after --store and ISSUE_STORE_ROOT it
     falls through to the per-machine config file instead.
     """
     if cli_store:
@@ -270,10 +276,17 @@ def run(args):
             canonical_template_path=resolve_canonical_template(),
         )
     except migrate_lib.AlreadyMigrated as e:
+        # One shape for both routing files (IM-309): `routed_by` names
+        # which one marked the project migrated; `sentinel_path` /
+        # `sentinel_content` keep their pre-IM-309 names and carry the
+        # same values as `routing_path` / `routing_content`.
         if args.json_mode:
             json.dump(
                 {
                     "already_migrated": True,
+                    "routed_by": e.routed_by,
+                    "routing_path": str(e.routing_path),
+                    "routing_content": e.content,
                     "sentinel_path": str(e.sentinel_path),
                     "sentinel_content": e.content,
                 },
@@ -282,8 +295,13 @@ def run(args):
             )
             sys.stdout.write("\n")
         else:
-            print(f"already migrated; sentinel at {e.sentinel_path}")
+            print(f"already migrated; {e.label} at {e.routing_path}")
         return 0
+    except errors.ContractError as e:
+        # A corrupt or unknown-scheme .backend descriptor (IM-309):
+        # refused exactly as store resolution refuses it.
+        common.emit_error(e, prog=PROG, json_mode=json_mode)
+        return e.exit_code
     except migrate_lib.MigrationError as e:
         common.emit_error(
             errors.PreconditionError(str(e), reason="migration-failed"),

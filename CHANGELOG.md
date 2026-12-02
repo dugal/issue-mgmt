@@ -2,6 +2,119 @@
 
 ## [Unreleased]
 
+## [v3.8.0] - 2026-12-02
+
+### Added
+- Capability tiers: every backend declares a strength (`enforced`,
+  `advisory`, `unsupported`) for each named capability (`write.conditional`,
+  `claim.lease`, `deps.blocks`, `deps.parent-child`, `deps.related`,
+  `deps.discovered-from`, `state.blocked`, `history.log`, `history.at`,
+  `history.search`, `body.sections`), from one table in `lib/backend.py`.
+  A verb needing an unsupported capability exits 1 with
+  `reason=capability-unsupported` naming capability and backend; a verb
+  running on an advisory one succeeds and lists it in a new, always-present
+  `advisory` `--json` field (`[]` on the local store). New read verb
+  `issue capabilities` lists the strengths this repo's backend declares.
+  The local store declares every capability enforced, so local behavior
+  is unchanged. P2 is reworded to the amended DOUG-035 text in the store
+  templates. Re-run `issue admin install-skills` after upgrading (the
+  cheat sheet changed) (IM-304)
+- Per-repo backend descriptor `.issues/.backend`: one line,
+  `<backend>:<locator>`, where `fs:<path>` names the local store. Store
+  resolution is now `--store` -> `ISSUE_STORE_ROOT` -> `.backend` ->
+  `.migrated-to-store` (read as `fs:<payload>`) -> legacy. An empty or
+  malformed descriptor is refused as `reason=corrupt-backend-descriptor`,
+  and any scheme other than `fs` as `reason=unknown-backend` naming it
+  (exit 1, branchable payload); neither falls through to the sentinel.
+  Projects carrying only the sentinel resolve exactly as before.
+  `admin snapshot` and `admin init-project` read the descriptor too
+  (IM-303)
+
+### Changed
+- **Declared removal (`surface.stability`):** `--json` output no longer
+  carries a `file` field on any verb (`create`, `edit`, `note`, `dep`,
+  `transition` and its convenience verbs, `show`, `list`, `search`,
+  `index`, `history show`, `history at`, `history activity`), and `file`
+  is no longer a `--json <fields>` choice (asking for it is exit 2). A
+  local file path is something a remote backend cannot supply. Every
+  verb that returns a record now carries `store` instead -- added on
+  `edit`, `note`, `dep`, `transition` (state and lease ops), `list`,
+  `search`, and `ready` rows -- and in legacy mode `store` is the
+  `.issues/` directory rather than null. The issue is
+  `<store>/<PREFIX>/<id>.md` in store mode and `<store>/<id>.md` in
+  legacy mode. Not-found error payloads name `store` instead of `file`.
+  Plain `issue create` output is now `Created: <id>`. Ships as MINOR
+  under the no-external-consumers override; re-run
+  `issue admin install-skills` after upgrading, since the `issue-show`,
+  `issue-history`, `issue-show-at` and `issue-create` skills changed
+  (IM-305)
+- Internal: every verb outside the local-only admin set now reaches
+  issue storage through one backend interface (`lib/backend.py`), with
+  the local store (`lib/backend_local.py`) as its only implementation.
+  The lock, snapshot, verify, atomic write, reindex, and commit sequence
+  each mutating verb carried by hand lives once in the local backend's
+  `update` and `create`; the state machine, lease, edit, and reap logic
+  are pure transforms handed to it. No surface change. Four behaviors
+  differ, each only off the normal path: under
+  `ISSUE_MGMT_NO_AUTOCOMMIT`, `edit` / `note` / `dep` no longer let
+  their reindex open a commit of its own and `dep` keeps its cycle
+  guard; `--no-reindex` commits the issue file alone instead of also
+  naming the INDEX files; a refused `create` no longer leaves an empty
+  prefix directory; and a zero-padding collision reported by
+  `history show` / `history at` names the store path as given rather
+  than with symlinks resolved. `tests/test_backend_seam.py` fails the suite
+  if a handler reaches around the interface (IM-302)
+- Internal: store access consolidated ahead of the backend interface --
+  one project-anchor finder (`storeresolve.find_project_anchor`), one
+  whole-store enumerator (`lib/storescan.py`), and one reaper shared by
+  `issue admin reap` and the `start` / `ready` auto-reap; the cycle guard
+  builds paths through `idresolve`. No surface or behavior change (IM-301).
+
+### Fixed
+- `issue admin migrate` treats a project routed by `.issues/.backend`
+  as already migrated: nothing is copied, no store commit is made, and no
+  sentinel is written. An empty, malformed, or unknown-backend descriptor
+  is refused with the same branchable payload store resolution emits,
+  never read as unmigrated. The already-migrated `--json` payload adds
+  `routed_by`, `routing_path`, and `routing_content` (IM-309)
+- The `blocks` cycle guard now canonicalizes the ids it walks. A
+  hand-edited non-canonical target (`IM-7` for `IM-007.md`) was treated
+  as an unresolved node, so a cycle through it was not refused. A target
+  that is not an id is still skipped; two files zero-padding the same
+  number on the walk now fail with the store-integrity error (IM-307)
+- Every whole-store read now agrees on which files are issues:
+  `<PREFIX>/<PREFIX>-<digits>.md` in a store, any id-named file in a
+  legacy `.issues/` directory. `search` / `list` / `index` and the INDEX
+  regenerator no longer pick up stray markdown or an id filed under
+  another prefix's directory, and `ready` no longer reads id-named files
+  in non-prefix directories (IM-308)
+- `issue dep list --store ROOT` now reads ROOT. It ignored the flag and
+  resolved the store from `ISSUE_STORE_ROOT` and the sentinel only, so it
+  could list another store's edges for the same id; `--store` now
+  outranks `ISSUE_STORE_ROOT`, as it already did on `dep add` and
+  `dep remove` (IM-300)
+- `issue create` no longer loses issues under concurrency. It picked the
+  next id before taking any lock and wrote the file with a plain
+  overwrite, so concurrent creates in one prefix could share an id and
+  the later write silently replaced the earlier file (16 concurrent
+  creates against one prefix left 2 files on disk). Id allocation, the
+  write, the reindex, and the `create <id>` commit now run under one
+  per-prefix create lock, and the file is written with an atomic
+  exclusive-create that refuses to replace an existing file. Contention
+  past `--lock-timeout` surfaces the existing `concurrent-edit` contract
+  (exit 3, retry once). Proven by
+  `tests/verification/im-299-create-id-race.sh`. (IM-299)
+- The `--json` `store` field now has one form on every verb: the store
+  root as given, with `~` expanded and made absolute but symlinks not
+  followed -- the same rule the `.migrated-to-store` sentinel uses.
+  Behind a symlinked store root the four `history` verbs reported the
+  symlink-resolved path while the rest reported the path as typed, so a
+  relative `--store` came back verbatim from some verbs and absolute from
+  others. `admin reindex`, `admin snapshot`, `admin init-store`,
+  `admin init-project`, `admin reap`, the `store=` field of error
+  payloads, and the `issue index` board header follow the same rule
+  (IM-310)
+
 ## [v3.7.0] - 2026-11-22
 
 ### Added

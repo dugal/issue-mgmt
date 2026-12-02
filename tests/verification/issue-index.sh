@@ -240,7 +240,7 @@ g = d["groups"][0]
 assert g["status"] == "open", "group status"
 assert g["count"] == 2, "count is the full group size"
 for it in g["issues"]:
-    assert set(it.keys()) == {"id", "title", "priority", "file"}, "issue keys"
+    assert set(it.keys()) == {"id", "title", "priority"}, "issue keys (IM-305: no file)"
 print("ok")
 ' <<< "$JSON_OUT")
 assert_eq "ok" "$PY_CHECK" "--json shape validates"

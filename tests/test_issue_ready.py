@@ -133,11 +133,12 @@ class TestBasics(IssueReadyBase):
         self.assertEqual(self.ready_ids(payload), ["IM-001", "IM-002"])
         self.assertEqual(payload["filtered_out"], [])
 
-    def test_ready_entry_shape_id_title_prefix(self):
+    def test_ready_entry_shape_id_store_title_prefix(self):
         self.write_issue("IM-001", title="TTL lease primitive")
         payload = self.run_json()
         self.assertEqual(payload["ready"], [{
             "id": "IM-001",
+            "store": str(self.store),
             "title": "TTL lease primitive",
             "prefix": "IM",
         }])
@@ -373,7 +374,8 @@ class TestNoReadyWork(IssueReadyBase):
         r = self.run_cli("--json")
         self.assertEqual(r.returncode, 1)
         payload = json.loads(r.stdout)
-        self.assertEqual(payload, {"ready": [], "filtered_out": []})
+        self.assertEqual(
+            payload, {"advisory": [], "ready": [], "filtered_out": []})
 
     def test_default_output_is_human_readable_text(self):
         # IM-241 / surface.explicit-output-mode: text is the default on

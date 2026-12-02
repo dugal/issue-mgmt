@@ -165,6 +165,12 @@ Idempotency:
 - If the sentinel is present, the command exits 0 with
   `already migrated; sentinel at <path>` and does NOT touch
   `.migrations`.
+- A project routed by a `.issues/.backend` descriptor is migrated
+  too, sentinel or not: the command exits 0 with
+  `already migrated; backend descriptor at <path>` and copies
+  nothing. An empty, malformed, or unknown-backend descriptor is
+  refused (exit 1, `reason=corrupt-backend-descriptor` /
+  `reason=unknown-backend`), exactly as store resolution refuses it.
 - If the sentinel is absent but issue files for the prefix already
   exist in the store (signature of a crash between the migration
   commit and the sentinel write), the command refuses with

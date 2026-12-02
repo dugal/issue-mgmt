@@ -31,6 +31,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "lib"))
 
+import backend_local  # noqa: E402
 import errors  # noqa: E402
 from cli import common  # noqa: E402
 
@@ -52,7 +53,8 @@ class PrefixScopeBase(unittest.TestCase):
         err = StringIO()
         with redirect_stderr(err):
             prefixes, rc = common.resolve_prefix_scope(
-                raw, self.store, None, prog="issue list", **kw)
+                raw, backend_local.LocalBackend(self.store, None),
+                prog="issue list", **kw)
         return prefixes, rc, err.getvalue()
 
 
@@ -206,7 +208,8 @@ class TestLegacyMode(unittest.TestCase):
         err = StringIO()
         with redirect_stderr(err):
             prefixes, rc = common.resolve_prefix_scope(
-                ["zz"], None, None, prog="issue list")
+                ["zz"], backend_local.LocalBackend(None, None),
+                prog="issue list")
         self.assertEqual({"zz"}, prefixes)
         self.assertIsNone(rc)
 
@@ -215,7 +218,8 @@ class TestLegacyMode(unittest.TestCase):
         err = StringIO()
         with redirect_stderr(err):
             _, rc = common.resolve_prefix_scope(
-                [""], None, None, prog="issue list")
+                [""], backend_local.LocalBackend(None, None),
+                prog="issue list")
         self.assertEqual(errors.EXIT_USAGE, rc)
         self.assertIn("reason=empty-prefix-scope", err.getvalue())
 

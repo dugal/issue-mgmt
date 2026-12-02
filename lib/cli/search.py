@@ -160,19 +160,18 @@ def run(args) -> int:
             prog="issue search", json_mode=json_mode)
         return errors.EXIT_USAGE
 
-    anchor = common.find_project_anchor()
-    store_root = common.resolve_store_root(anchor, args.store)
+    be = common.open_backend(args.store)
 
     rc = common.require_store(
-        store_root, prog="issue search",
+        be, prog="issue search",
         json_mode=jsonfields.json_enabled(args.json_mode),
-        legacy_anchor=anchor,
+        legacy_ok=True,
     )
     if rc is not None:
         return rc
 
     prefixes, rc = common.resolve_prefix_scope(
-        args.prefix, store_root, anchor, prog="issue search",
+        args.prefix, be, prog="issue search",
         json_mode=jsonfields.json_enabled(args.json_mode),
     )
     if rc is not None:
@@ -184,7 +183,7 @@ def run(args) -> int:
         types=search.parse_csv_set(args.type),
     )
 
-    matches = search.search(store_root, anchor, matcher, ff)
+    matches = search.search(be, matcher, ff)
 
     if jsonfields.json_enabled(args.json_mode):
         try:

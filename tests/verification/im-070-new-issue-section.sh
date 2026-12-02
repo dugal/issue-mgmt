@@ -186,8 +186,11 @@ if obj.get("sections_applied") != want_sections:
     print(f"sections_applied mismatch: {obj.get('sections_applied')!r}"); sys.exit(1)
 if obj.get("from_file") is not None:
     print(f"from_file should be null: {obj.get('from_file')!r}"); sys.exit(1)
-if obj.get("file") != os.path.abspath(sys.argv[2]):
-    print(f"file path mismatch: {obj.get('file')!r}"); sys.exit(1)
+# IM-305: no local path in --json; <store>/<prefix>/<id>.md locates it.
+if "file" in obj:
+    print(f"file field should be absent: {obj.get('file')!r}"); sys.exit(1)
+if os.path.join(obj.get("store") or "", obj.get("prefix") or "", want_id + ".md") != sys.argv[2]:
+    print(f"store/prefix/id does not locate the file: {obj!r}"); sys.exit(1)
 print("ok")
 PYJ
 )
