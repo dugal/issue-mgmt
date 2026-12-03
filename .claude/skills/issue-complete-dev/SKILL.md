@@ -61,7 +61,7 @@ Missing or stale session state degrades to no-guard with the one-line stderr not
 Contiguous 3-7 loser-side exit-code contract. Per-skill handling -- "Retry once" means: on the first occurrence, re-read fresh state and retry the operation; on a second occurrence, surface the structured error to the user and stop.
 
 - `0` -- success.
-- `1` -- issue file not found.
+- `1` -- issue file not found; or `reason=open-children`: the issue is of type `phase` and issues in any prefix still carry an active (`open` / `in-progress` / `blocked`) `parent-child` membership of it, listed as `children=ID:status,...`. **Escalate** -- show the user the listed children and stop. Finishing, cancelling, or re-parenting them is the normal fix; closing over them needs the user's explicit decision, and then the retry adds `--allow-open-children` (the closure is recorded in Implementation Notes with the children named).
 - `2` -- illegal transition. `done` is reachable only from `in-progress`; if the issue is in `open`, `blocked`, or `cancelled`, transition through `in-progress` first.
 - `3` -- `concurrent-edit` on the per-issue lock (body-edit path: the notes append rides in the same write). **Retry once** with fresh state.
 - `4` -- `lost-race`: someone else holds the claim. **Escalate** -- name the contender from the structured stderr and stop.

@@ -51,10 +51,12 @@ class LiveDocsTests(unittest.TestCase):
     def test_scope_is_the_operational_docs(self):
         # docs/releases.md and CHANGELOG.md are history by construction
         # and must stay out of scope (IM-283 scope decision); the ceremony doc and
-        # rule file carry instructions IM-315 moved out of CLAUDE.md.
+        # rule file carry instructions IM-315 moved out of CLAUDE.md; the
+        # usage-patterns doc carries paste-ready agent instructions (IM-347).
         self.assertEqual(("docs/plan.md", "CLAUDE.md",
                           "docs/release-ceremony.md",
-                          ".claude/rules/surface-governance.md"),
+                          ".claude/rules/surface-governance.md",
+                          "docs/usage-patterns.md"),
                          invocation_lint.DOC_PATHS)
 
 

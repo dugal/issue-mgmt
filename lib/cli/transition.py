@@ -33,6 +33,7 @@ import backend  # noqa: E402  (lib/ is on sys.path via the entrypoint)
 import errors  # noqa: E402
 import frontmatter  # noqa: E402
 import lease  # noqa: E402
+import phaseguard  # noqa: E402
 
 from . import common
 
@@ -166,6 +167,7 @@ def register(subparsers):
         "--claim-generation", type=int, default=None, metavar="N",
         dest="claim_generation",
     )
+    common.add_allow_open_children_flag(p)
     common.add_json_flag(p)
     common.add_no_reindex_flag(p)
     common.add_lock_timeout_flag(p)
@@ -263,6 +265,31 @@ def _status_of(record):
     return current
 
 
+# --- closed-phase guard -----------------------------------------------------
+
+
+def guard_phase_close(be, issue_id, fm_lines, today, current,
+                      target_state, allow_open_children):
+    """Run the open-children guard on a phase closing (IM-338).
+
+    Refuses (``phaseguard.check_close`` raises) when the phase still has
+    active children and the override is not set. When the override closes
+    over active children, returns the Implementation Notes line the caller
+    appends in the same write, so the record says what was left open;
+    otherwise None. Store mode only.
+    """
+    if be.legacy:
+        return None
+    children = phaseguard.check_close(
+        be, issue_id, fm_lines, current, target_state,
+        allow_open_children=allow_open_children)
+    if not children:
+        return None
+    listing = ", ".join(f"{cid} ({status})" for cid, status in children)
+    return (f"{today}: closed as {target_state} with active children "
+            f"({phaseguard.OVERRIDE_FLAG}): {listing}")
+
+
 # --- plain state transition ------------------------------------------------
 
 
@@ -276,7 +303,8 @@ def transition_message(issue_id, new_state, reason=None):
 
 def apply_transition(be, issue_id, target_state, branch, reason,
                      lock_timeout, *, caller_generation=None, message=None,
-                     reindex=False, notices_to_stderr=False):
+                     reindex=False, notices_to_stderr=False,
+                     allow_open_children=False):
     """Apply one state transition through the backend.
 
     The guards and the mutation run as a pure transform inside
@@ -294,6 +322,9 @@ def apply_transition(be, issue_id, target_state, branch, reason,
 
         check_generation_guard(fm_lines, caller_generation, require_active=True)
         check_transition(current, target_state)
+        override_note = guard_phase_close(
+            be, record.id, fm_lines, today, current, target_state,
+            allow_open_children)
 
         no_op = (current == target_state)
         summary = out["summary"] = {
@@ -336,6 +367,9 @@ def apply_transition(be, issue_id, target_state, branch, reason,
             )
             summary["note_appended"] = True
 
+        if override_note:
+            body_text = append_note_line(body_text, override_note)
+
         if target_state in TERMINAL_STATES:
             body_text = release_on_terminal(
                 fm_lines, body_text, today, target_state, summary
@@ -356,7 +390,7 @@ def apply_transition(be, issue_id, target_state, branch, reason,
 
 def apply_complete(be, issue_id, reason, lock_timeout, *,
                    caller_generation=None, message=None, reindex=False,
-                   notices_to_stderr=False):
+                   notices_to_stderr=False, allow_open_children=False):
     """`issue complete` open -> done pass-through (design 5.5).
 
     On an `open` issue, performs open -> in-progress -> done as ONE atomic
@@ -376,6 +410,14 @@ def apply_complete(be, issue_id, reason, lock_timeout, *,
         current = _status_of(record)
 
         check_generation_guard(fm_lines, caller_generation, require_active=True)
+
+        override_note = None
+        if current in ("open", "in-progress"):
+            # Only a legal close runs the guard; blocked/cancelled fall
+            # through to the matrix refusal (exit 2) below.
+            override_note = guard_phase_close(
+                be, record.id, fm_lines, today, current, "done",
+                allow_open_children)
 
         passthrough = (current == "open")
         summary = out["summary"] = {
@@ -422,6 +464,9 @@ def apply_complete(be, issue_id, reason, lock_timeout, *,
         if old_branch:
             frontmatter.set_field(fm_lines, "branch", "")
             summary["branch_change"] = {"old": old_branch, "new": ""}
+
+        if override_note:
+            body_text = append_note_line(body_text, override_note)
 
         body_text = release_on_terminal(
             fm_lines, body_text, today, "done", summary
@@ -662,7 +707,8 @@ def _resolve(be, issue_id, *, prog, json_mode):
 def _execute_transition(issue_id, new_state, *, branch=None, reason=None,
                         claim_generation=None, json_mode=False,
                         no_reindex=False, lock_timeout=None, store=None,
-                        prog="issue transition", complete_passthrough=False):
+                        prog="issue transition", complete_passthrough=False,
+                        allow_open_children=False):
     """Resolve + validate + apply a plain state transition (or the
     `complete` open -> done pass-through) through the backend, with the
     3-7 loser-side error contract. Returns an exit code."""
@@ -706,12 +752,14 @@ def _execute_transition(issue_id, new_state, *, branch=None, reason=None,
                 caller_generation=claim_generation,
                 message=transition_message(issue_id, new_state, reason),
                 reindex=reindex_wanted, notices_to_stderr=json_mode,
+                allow_open_children=allow_open_children,
             )
         else:
             summary, text = apply_transition(
                 be, issue_id, new_state, branch, reason, lock_timeout,
                 caller_generation=claim_generation,
                 reindex=reindex_wanted, notices_to_stderr=json_mode,
+                allow_open_children=allow_open_children,
             )
     except backend.CommitError as e:
         common.emit_error(_store_commit_error(e), prog=prog,
@@ -870,6 +918,14 @@ def run(args):
                     flags=f"--branch,--reason,--{lease_op}"),
                 prog=prog, json_mode=args.json_mode)
             return errors.EXIT_USAGE
+        if args.allow_open_children:
+            common.emit_error(
+                errors.UsageError(
+                    f"--allow-open-children is not valid with --{lease_op}",
+                    reason="conflicting-flags",
+                    flags=f"--allow-open-children,--{lease_op}"),
+                prog=prog, json_mode=args.json_mode)
+            return errors.EXIT_USAGE
         if args.lease_ttl is not None and lease_op == "release":
             common.emit_error(
                 errors.UsageError(
@@ -910,6 +966,16 @@ def run(args):
                     legal=",".join(CANONICAL_STATES)),
                 prog=prog, json_mode=args.json_mode)
             return errors.EXIT_USAGE
+        if (args.allow_open_children
+                and args.new_state not in TERMINAL_STATES):
+            common.emit_error(
+                errors.UsageError(
+                    "--allow-open-children applies only to a transition "
+                    "into done or cancelled",
+                    reason="conflicting-flags",
+                    flags="--allow-open-children,STATE"),
+                prog=prog, json_mode=args.json_mode)
+            return errors.EXIT_USAGE
 
     if args.lease_ttl is not None and args.lease_ttl <= 0:
         common.emit_error(
@@ -938,4 +1004,5 @@ def run(args):
         claim_generation=args.claim_generation, json_mode=args.json_mode,
         no_reindex=args.no_reindex, lock_timeout=args.lock_timeout,
         store=args.store, prog=prog,
+        allow_open_children=args.allow_open_children,
     )

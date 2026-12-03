@@ -10,8 +10,8 @@
   "generated_by": "scripts/cli-surface",
   "schema": 2,
   "totals": {
-    "flag_names": 65,
-    "flag_registrations": 234,
+    "flag_names": 66,
+    "flag_registrations": 237,
     "verbs": 29
   },
   "verbs": [
@@ -1520,6 +1520,25 @@
     {
       "flags": [
         {
+          "action": "store_true",
+          "choices": null,
+          "const": true,
+          "default": false,
+          "default_suppressed": false,
+          "dest": "allow_open_children",
+          "hidden": false,
+          "metavar": null,
+          "mutex_group": null,
+          "name": "--allow-open-children",
+          "names": [
+            "--allow-open-children"
+          ],
+          "nargs": 0,
+          "source": "local",
+          "synonym_of": null,
+          "type": null
+        },
+        {
           "action": "store",
           "choices": null,
           "const": null,
@@ -1820,6 +1839,25 @@
     },
     {
       "flags": [
+        {
+          "action": "store_true",
+          "choices": null,
+          "const": true,
+          "default": false,
+          "default_suppressed": false,
+          "dest": "allow_open_children",
+          "hidden": false,
+          "metavar": null,
+          "mutex_group": null,
+          "name": "--allow-open-children",
+          "names": [
+            "--allow-open-children"
+          ],
+          "nargs": 0,
+          "source": "local",
+          "synonym_of": null,
+          "type": null
+        },
         {
           "action": "store",
           "choices": null,
@@ -5104,6 +5142,25 @@
     },
     {
       "flags": [
+        {
+          "action": "store_true",
+          "choices": null,
+          "const": true,
+          "default": false,
+          "default_suppressed": false,
+          "dest": "allow_open_children",
+          "hidden": false,
+          "metavar": null,
+          "mutex_group": null,
+          "name": "--allow-open-children",
+          "names": [
+            "--allow-open-children"
+          ],
+          "nargs": 0,
+          "source": "local",
+          "synonym_of": null,
+          "type": null
+        },
         {
           "action": "store",
           "choices": null,

@@ -369,6 +369,14 @@
       "meaning": "Override the date stamped on the appended note.",
       "value_space": "one/single/scalar"
     },
+    "open-children-override": {
+      "canonical": "--allow-open-children",
+      "dests": [
+        "allow_open_children"
+      ],
+      "meaning": "Close an issue of type phase even though parent-child children of it are still open, in-progress, or blocked.",
+      "value_space": "none"
+    },
     "parent-filter": {
       "canonical": "--parent",
       "dests": [
@@ -605,6 +613,9 @@
     },
     "--all": {
       "concept": "all-projects"
+    },
+    "--allow-open-children": {
+      "concept": "open-children-override"
     },
     "--append": {
       "concept": "body-append"

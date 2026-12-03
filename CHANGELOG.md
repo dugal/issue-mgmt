@@ -2,6 +2,48 @@
 
 ## [Unreleased]
 
+## [v3.11.0] - 2026-12-03
+
+### Added
+- `docs/usage-patterns.md` (provisional): the two ways to run a phase's
+  members in parallel -- one Claude Code session per member, or one session
+  orchestrating subagents -- with when to use each, what the store guarantees,
+  the known gaps, and a paste-ready instruction block for the top-level agent
+  in each pattern. The subagent pattern keeps every claim, renewal, and
+  completion in the orchestrating session until subagents get their own claim
+  identity (IM-346) (IM-347)
+- Added a guard against joining a closed phase. `issue dep add` and
+  `issue edit --add-dep` now refuse a `parent-child` edge whose target is a
+  done or cancelled issue of type `phase`. They exit 1 with
+  `reason=closed-phase` and name the phase and its status. A child that is
+  itself closed is still allowed, and so is an edge that already exists
+  (IM-338)
+- Added a guard against closing a phase with active members.
+  `issue complete`, `issue cancel` and `issue transition <id> done|cancelled`
+  on an issue of type `phase` now refuse while any issue, in any prefix,
+  still carries an open, in-progress or blocked `parent-child` edge to it.
+  They exit 1 with `reason=open-children` and list those members as
+  `children=ID:status,...`. The new `--allow-open-children` flag closes the
+  phase anyway and records the members it left open in Implementation Notes
+  (IM-338)
+- `issue admin validate` now flags any pair of issues that carry
+  `parent-child` edges to each other (`mutual-parent-child`), and an issue that names
+  itself as its own parent (IM-335)
+
+### Changed
+- The direction of a `parent-child` edge is now a stated rule in
+  `issue dep --help`, `issue edit --help`, the `/issue-dep` skill and the
+  cheat sheet. The child carries the edge and its target is the parent
+  (`issue dep add CHILD parent-child:PARENT`), never the reverse (IM-335)
+
+### Fixed
+- `--parent` on `issue list`, `issue search` and `issue ready` no longer
+  silently under-reports when a named parent itself carries `parent-child`
+  edges, the reversed form. It still lists only the issues carrying an edge
+  to the parent. It now also prints a stderr notice naming the reversed
+  targets, with the `issue dep remove ... && issue dep add ...` command that
+  fixes each one. The `--json` output and exit codes are unchanged (IM-337)
+
 ## [v3.10.0] - 2026-12-03
 
 ### Added

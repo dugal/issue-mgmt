@@ -127,6 +127,56 @@ f=$(write_issue IM-213 $'depends_on:\n  - to: not-an-id\n    type: blocks\n')
 assert_exit_names_field 1 "$f" "malformed to id rejected"
 
 echo ""
+echo "=== Parent-child direction: mutual pairs are flagged (IM-335) ==="
+
+# The child carries a parent-child edge and its target is the parent, so two
+# issues naming each other as parent are a contradiction -- one is reversed.
+# The check is cross-file: it sees pairs among the files given in one run.
+child=$(write_issue IM-220 $'depends_on:\n  - to: IM-221\n    type: parent-child\n')
+parent=$(write_issue IM-221 "")
+reversed=$(write_issue IM-222 $'depends_on:\n  - to: IM-220\n    type: parent-child\n')
+mutual=$(write_issue IM-223 $'depends_on:\n  - to: IM-0220\n    type: parent-child\n')
+
+# COVERS: workflow.parent-child-direction
+out="$("$CMD" "$child" "$parent" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ]; then
+    pass "child-carries edge (IM-220 -> parent IM-221) passes (exit 0)"
+else
+    fail "child-carries edge: expected exit 0, got $rc"; printf '%s\n' "$out" | head -10
+fi
+
+# Rewrite IM-220 so it and IM-223 name each other as parent (IM-223's
+# target is zero-padded differently to prove targets are canonicalized).
+child=$(write_issue IM-220 $'depends_on:\n  - to: IM-223\n    type: parent-child\n')
+# COVERS: workflow.parent-child-direction
+out="$("$CMD" "$child" "$mutual" "$parent" 2>&1)"; rc=$?
+n=$(printf '%s\n' "$out" | grep -c "mutual-parent-child")
+if [ "$rc" -eq 1 ] && [ "$n" -eq 2 ] \
+        && printf '%s' "$out" | grep -q "IM-220.md.*mutual-parent-child" \
+        && printf '%s' "$out" | grep -q "IM-223.md.*mutual-parent-child"; then
+    pass "mutual pair IM-220 <-> IM-223 flagged on both files (exit 1)"
+else
+    fail "mutual pair: expected exit 1 and 2 mutual-parent-child lines, got rc=$rc n=$n"
+    printf '%s\n' "$out" | head -10
+fi
+
+# COVERS: workflow.parent-child-direction
+out="$("$CMD" "$child" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ]; then
+    pass "one side of a pair alone is not flagged (no store lookup; exit 0)"
+else
+    fail "single file: expected exit 0, got $rc"; printf '%s\n' "$out" | head -10
+fi
+
+# COVERS: workflow.parent-child-direction
+out="$("$CMD" "$reversed" "$parent" "$mutual" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ]; then
+    pass "one-directional edges among the files given are not flagged (exit 0)"
+else
+    fail "one-directional: expected exit 0, got $rc"; printf '%s\n' "$out" | head -10
+fi
+
+echo ""
 echo "============================================================"
 echo "PASSED: $PASS    FAILED: $FAIL"
 echo "============================================================"

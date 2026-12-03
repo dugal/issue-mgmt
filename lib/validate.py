@@ -120,6 +120,12 @@ class ValidationResult:
     path: Path
     ok: bool
     violations: List[Violation] = field(default_factory=list)
+    # Cross-file inputs, never serialized: this file's canonical id and the
+    # canonical targets of its parent-child edges. Read by
+    # check_mutual_parent_child, which needs every file in the run.
+    issue_id: Optional[str] = None
+    parent_child_targets: List[str] = field(default_factory=list)
+    parent_child_line: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -270,7 +276,82 @@ def validate_text(path: Path, text: str) -> ValidationResult:
 
     return ValidationResult(
         path=path, ok=not violations, violations=violations,
+        issue_id=idresolve.canonicalize_target(str(fields.get("id") or ""), None),
+        parent_child_targets=_parent_child_targets(text),
+        parent_child_line=line_numbers.get("depends_on"),
     )
+
+
+def _parent_child_targets(text: str) -> List[str]:
+    """Canonical targets of this file's `parent-child` edges, sorted.
+
+    Read off the same block-aware parser the dep-shape lint uses; empty when
+    that parser is unavailable or the block is malformed (the shape lint
+    reports the malformation).
+    """
+    if _parse_fm_dict is None:
+        return []
+    try:
+        fm_lines, _ = _frontmatter_lines(text)
+    except ValueError:
+        return []
+    if fm_lines is None:
+        return []
+    raw = _parse_fm_dict(fm_lines).get("depends_on")
+    if not isinstance(raw, list):
+        return []
+    out = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        kind, to_val = entry.get("type"), entry.get("to")
+        if kind != "parent-child" or not to_val:
+            continue
+        target = idresolve.canonicalize_target(str(to_val), None)
+        if target is not None:
+            out.add(target)
+    return sorted(out)
+
+
+def check_mutual_parent_child(results: List[ValidationResult]) -> None:
+    """Flag pairs of issues carrying `parent-child` edges to each other.
+
+    The child carries the edge and its target is the parent (docs/spec.md
+    "Parent-child direction"), so any pair of issues naming each other as
+    parent is a contradiction: at least one edge is reversed. Only pairs where
+    both files are in ``results`` are seen -- validate reads the files it
+    is given and resolves no store. Each side of a pair gets one
+    `mutual-parent-child` violation and its result flips to not-ok. A
+    self-edge (an issue naming itself as parent) is flagged the same way.
+    Mutates ``results`` in place.
+    """
+    by_id: Dict[str, ValidationResult] = {}
+    for r in results:
+        if r.issue_id is not None:
+            by_id.setdefault(r.issue_id, r)
+    for r in results:
+        if r.issue_id is None:
+            continue
+        for target in r.parent_child_targets:
+            other = by_id.get(target)
+            if other is None or r.issue_id not in other.parent_child_targets:
+                continue
+            if target == r.issue_id:
+                msg = f"{r.issue_id} carries a parent-child edge to itself"
+            else:
+                msg = (
+                    f"{r.issue_id} and {target} carry parent-child edges to "
+                    "each other; the child carries the edge and its target "
+                    "is the parent, so one of the two is reversed"
+                )
+            r.violations.append(Violation(
+                code="mutual-parent-child",
+                field="depends_on",
+                line=r.parent_child_line,
+                value=target,
+                message=msg,
+            ))
+            r.ok = False
 
 
 def _check_depends_on(text: str, line_numbers) -> List[Violation]:

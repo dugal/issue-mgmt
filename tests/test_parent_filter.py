@@ -186,6 +186,129 @@ class ParentScopeRefusals(ParentFilterCase):
         self.assert_refused(("list", "--parent", ","), "empty-parent-scope")
 
 
+class ReversedParentEdges(unittest.TestCase):
+    """IM-337: a family recorded with the parent carrying the edges.
+
+        RR-001  reversed parent: carries parent-child to RR-002, RR-003
+        RR-002  open, carries nothing -- a reversed-only child
+        RR-003  open, carries nothing -- a reversed-only child
+        MM-001  mixed parent: carries parent-child to MM-003 and MM-004
+        MM-002  open, carries parent-child to MM-001 (contract direction)
+        MM-003  open, carries nothing (reversed-only)
+        MM-004  open, carries parent-child to MM-001 too (mutual: matched)
+        NN-001  normal parent, carries no parent-child edge
+        NN-002  open, carries parent-child to NN-001
+        NN-003  nested: child of NN-001 AND carries its own child NN-004
+        NN-004  open, carries parent-child to NN-003
+
+    The --parent result stays the contract's answer; the reversed edges
+    are named on stderr, identically on list / search / ready, with --json
+    stdout unchanged in shape.
+    """
+
+    VERBS = (("list", "--json", "id"),
+             ("search", "", "--json", "id"),
+             ("ready", "--json", "id"))
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="parent-reversed-test.")
+        self.tmp = Path(self._tmp.name)
+        self.store = self.tmp / "store"
+        self.write("RR-001", deps=[("RR-002", "parent-child"),
+                                   ("RR-003", "parent-child")])
+        self.write("RR-002")
+        self.write("RR-003")
+        self.write("MM-001", deps=[("MM-003", "parent-child"),
+                                   ("MM-004", "parent-child")])
+        self.write("MM-002", deps=[("MM-001", "parent-child")])
+        self.write("MM-003")
+        self.write("MM-004", deps=[("MM-001", "parent-child")])
+        self.write("NN-001")
+        self.write("NN-002", deps=[("NN-001", "parent-child")])
+        self.write("NN-003", deps=[("NN-001", "parent-child")])
+        self.write("NN-004", deps=[("NN-003", "parent-child")])
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    write = ParentFilterCase.write
+    cli = ParentFilterCase.cli
+
+    def ids(self, verb_argv, r):
+        payload = json.loads(r.stdout)
+        rows = payload["ready"] if verb_argv[0] == "ready" else payload
+        return sorted(row["id"] for row in rows)
+
+    def notes(self, stderr):
+        return [ln for ln in stderr.splitlines() if ": note: --parent " in ln]
+
+    def test_reversed_family_names_edges_and_fix_on_every_verb(self):
+        for argv in self.VERBS:
+            with self.subTest(verb=argv[0]):
+                r = self.cli(*argv, "--parent", "RR-001")
+                # Result is the contract's answer: nobody carries an edge
+                # to RR-001, so the set is empty -- but not silently.
+                self.assertEqual(r.returncode, 1, r.stderr)
+                notes = self.notes(r.stderr)
+                self.assertEqual(len(notes), 1, r.stderr)
+                self.assertTrue(notes[0].startswith(
+                    "issue %s: note: --parent RR-001:" % argv[0]), notes[0])
+                self.assertIn("RR-002, RR-003", notes[0])
+                self.assertIn("issue dep remove RR-001 parent-child:RR-002",
+                              notes[0])
+                self.assertIn("issue dep add RR-002 parent-child:RR-001",
+                              notes[0])
+
+    def test_reversed_family_json_stdout_shape_unchanged(self):
+        r = self.cli("list", "--json", "id", "--parent", "RR-001")
+        self.assertEqual(json.loads(r.stdout), [])
+        noted = json.loads(
+            self.cli("ready", "--json", "id", "--parent", "RR-001").stdout)
+        silent = json.loads(
+            self.cli("ready", "--json", "id", "--parent", "NN-001").stdout)
+        self.assertEqual(sorted(noted), sorted(silent))
+        self.assertEqual(noted["ready"], [])
+
+    def test_mixed_family_lists_contract_children_and_notes_reversed_only(self):
+        for argv in self.VERBS:
+            with self.subTest(verb=argv[0]):
+                r = self.cli(*argv, "--parent", "MM-001")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.ids(argv, r), ["MM-002", "MM-004"])
+                notes = self.notes(r.stderr)
+                self.assertEqual(len(notes), 1, r.stderr)
+                self.assertIn("edge(s) to MM-003;", notes[0])
+                # MM-004 carries the edge back, so it is matched: not named.
+                self.assertNotIn("MM-004", notes[0])
+
+    def test_normal_family_is_silent(self):
+        for argv in self.VERBS:
+            with self.subTest(verb=argv[0]):
+                r = self.cli(*argv, "--parent", "NN-001")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.ids(argv, r), ["NN-002", "NN-003"])
+                self.assertEqual(self.notes(r.stderr), [])
+
+    def test_nested_parent_names_its_own_parent_without_changing_result(self):
+        # NN-003's edge to NN-001 is legitimate nesting; the tool cannot
+        # tell it from a reversed child, so it is named, and the result is
+        # still exactly NN-003's contract children.
+        r = self.cli("list", "--json", "id", "--parent", "NN-003")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ids(("list",), r), ["NN-004"])
+        notes = self.notes(r.stderr)
+        self.assertEqual(len(notes), 1, r.stderr)
+        self.assertIn("edge(s) to NN-001;", notes[0])
+
+    def test_one_note_per_named_parent(self):
+        r = self.cli("list", "--json", "id", "--parent", "RR-001,MM-001,NN-001")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        notes = self.notes(r.stderr)
+        self.assertEqual(len(notes), 2, r.stderr)
+        self.assertIn("--parent MM-001:", notes[0])
+        self.assertIn("--parent RR-001:", notes[1])
+
+
 class EdgeTargets(unittest.TestCase):
 
     def test_edge_targets_canonicalizes_and_filters_by_kind(self):

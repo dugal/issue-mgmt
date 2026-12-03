@@ -57,7 +57,10 @@ Author and read `depends_on` dependency edges.
 KIND is one of blocks, parent-child, related, discovered-from. TARGET is a
 PREFIX-NNN id (cross-prefix accepted, write-now/resolve-later). A
 `blocks:TARGET` add that would close a cycle is refused (exit 1) before any
-write. Removal reads the kind either way -- fused into the operand or from
+write. ID is always the issue that carries the edge. Direction rule for
+parent-child: the CHILD carries the edge and TARGET is the parent (`add
+CHILD parent-child:PARENT`), never the reverse; `issue admin validate`
+flags any pair of issues that each name the other as parent. Removal reads the kind either way -- fused into the operand or from
 --kind -- and refuses the two spellings disagreeing (exit 2). Removing the
 last edge writes `depends_on: []` (never deletes the key). `list` acquires
 no lock."""
@@ -65,7 +68,7 @@ no lock."""
 _EPILOG = """\
 Examples:
   issue dep add ABC-123 blocks:XYZ-9
-  issue dep add ABC-124 parent-child:ABC-100 --dep-note "spun out of parent"
+  issue dep add ABC-124 parent-child:ABC-100 --dep-note "member of ABC-100"
   issue dep remove ABC-123 blocks:XYZ-9
   issue dep remove ABC-123 XYZ-9 --kind blocks
   issue dep list ABC-123 --json

@@ -51,8 +51,11 @@ Validate the YAML frontmatter and ID/filename consistency of one or more
 issue markdown files. Required fields present, allowed-value fields (type,
 status, priority) legal, the id field matches the filename stem, and (under
 a prefix directory) the id prefix matches the directory name. Also checks the
-depends_on block shape. Pure structural validation -- no business logic
-(branch existence, dependency resolution, section completeness)."""
+depends_on block shape. Across the files given, flags any pair of
+issues that carry parent-child edges to each other (mutual-parent-child): the child carries
+the edge and its target is the parent, so one of the pair is reversed.
+Otherwise pure structural validation -- no business logic (branch
+existence, dependency resolution, section completeness)."""
 
 _EPILOG = """\
 Output:
@@ -68,6 +71,7 @@ Examples:
   issue admin validate .issues/IM-026.md
   issue admin validate --json .issues/*.md
   issue admin validate ~/issues-store/IM/*.md ~/issues-store/RM/*.md
+  issue admin validate ~/issues-store/*/*-*.md   # store-wide mutual-pair check
 """
 
 
@@ -98,7 +102,6 @@ def run(args) -> int:
 
     results = []
     had_tool_error = False
-    had_violations = False
 
     for raw in args.files:
         path = Path(raw)
@@ -134,8 +137,9 @@ def run(args) -> int:
             continue
 
         results.append(result)
-        if not result.ok:
-            had_violations = True
+
+    validate.check_mutual_parent_child(results)
+    had_violations = any(not r.ok for r in results)
 
     if args.json_mode:
         json.dump(

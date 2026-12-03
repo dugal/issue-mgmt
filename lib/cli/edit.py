@@ -68,7 +68,10 @@ Edit an issue non-interactively. Dominant paths:
 auto-stamped). Section body ops and dep ops compose in argv order under one
 lock + snapshot + atomic write + commit. A dep op reads the dependency kind
 either way -- fused into its operand or from a following --kind -- and
-refuses the two spellings disagreeing (exit 2). A body whose markdown
+refuses the two spellings disagreeing (exit 2). Dep ops write the edge on
+ID; for parent-child the CHILD carries the edge and TARGET is the parent
+(run --add-dep parent-child:PARENT on the child, never on the parent). A
+body whose markdown
 headers would escape the target section is refused (exit 2) before any
 lock."""
 
@@ -98,7 +101,7 @@ Examples:
   issue edit IM-023 --set priority=high
   issue edit IM-023 --section "Implementation Notes" --append "2026-08-01: x"
   issue edit RM-070 --section "Archived Plan Content" --append-file block.md
-  issue edit IM-102 --add-dep parent-child:IM-101 --dep-note "spun out"
+  issue edit IM-102 --add-dep parent-child:IM-101 --dep-note "member of IM-101"
   issue edit IM-102 --remove-dep blocks:IM-100
 """
 _EPILOG += common.CAPABILITY_EPILOG

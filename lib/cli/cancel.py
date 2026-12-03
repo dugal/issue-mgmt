@@ -55,6 +55,7 @@ def register(subparsers):
                         "Notes. (--summary / --note are accepted synonyms.)")
     p.add_argument("--claim-generation", type=int, default=None, metavar="N",
                    dest="claim_generation")
+    common.add_allow_open_children_flag(p)
     common.add_json_flag(p)
     common.add_no_reindex_flag(p)
     common.add_lock_timeout_flag(p)
@@ -85,4 +86,5 @@ def run(args):
         claim_generation=args.claim_generation, json_mode=args.json_mode,
         no_reindex=args.no_reindex, lock_timeout=args.lock_timeout,
         store=args.store, prog=prog,
+        allow_open_children=args.allow_open_children,
     )

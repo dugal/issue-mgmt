@@ -23,7 +23,7 @@ import storeresolve  # noqa: E402
 
 # Single source of the consolidated CLI version. `stamp-version` rewrites
 # this line at release time (directory-wide scan; see docs/releases.md).
-VERSION = "v3.10.0"
+VERSION = "v3.11.0"
 
 # <PREFIX>-NNN, prefix ^[A-Z][A-Z0-9]{1,7}$. Aliased to the single shared
 # grammar in lib/idresolve.py -- do not re-derive it here.
@@ -121,6 +121,24 @@ def add_prefix_scope_flag(p: argparse.ArgumentParser, *, help=None) -> None:
     )
 
 
+def add_allow_open_children_flag(p: argparse.ArgumentParser) -> None:
+    """`--allow-open-children`: close a phase over active children (IM-338).
+
+    One spelling on every verb that can close an issue (`transition`,
+    `complete`, `cancel`), registered here so it cannot diverge. Without
+    it, closing an issue of type `phase` that still has open, in-progress,
+    or blocked parent-child children refuses (exit 1,
+    reason=open-children).
+    """
+    p.add_argument(
+        "--allow-open-children", action="store_true",
+        dest="allow_open_children",
+        help="Close an issue of type phase even though it still has open, "
+             "in-progress, or blocked parent-child children; the closure "
+             "is recorded in Implementation Notes with the children named.",
+    )
+
+
 def add_parent_filter_flag(p: argparse.ArgumentParser) -> None:
     """`--parent ID[,ID...]`: restrict to children of these issues (IM-329).
 
@@ -176,7 +194,65 @@ def resolve_parent_scope(raw, be, *, prog, json_mode=False):
             return _refuse(f"--parent {raw_id!r}: no such issue in this "
                            "store", "unknown-parent", value=res.id)
         out.add(idresolve.canonicalize_target(res.id, None) or res.id)
+    for parent in sorted(out):
+        note_reversed_parent_edges(be, parent, prog=prog)
     return out, None
+
+
+def reversed_parent_edge_targets(be, parent):
+    """Targets of `parent`'s OWN parent-child edges that `--parent` will
+    not list (IM-337).
+
+    Under the direction contract (spec.md "Parent-child direction") the
+    child carries the edge, so an edge written on the named parent reads
+    as that parent's own parent -- or as a child recorded in reverse by
+    pre-contract data. The tool cannot tell the two apart, so it reports
+    the edge rather than reinterpreting it. A target that also carries a
+    parent-child edge back to `parent` is already matched (the mutual
+    form IM-335's validation flags), and a target the store does not hold
+    has nothing to list; neither is an under-report, so both are dropped.
+    """
+    import backend as _backend  # noqa: E402
+    import deps as _deps  # noqa: E402
+
+    try:
+        rec = be.get(parent)
+    except (_backend.NotFound, ValueError, OSError):
+        return []
+    out = []
+    for target in sorted(_deps.edge_targets(rec.fm_lines, "parent-child")):
+        if target == parent:
+            continue
+        try:
+            trec = be.get(target)
+        except (_backend.NotFound, ValueError, OSError):
+            continue
+        if parent in _deps.edge_targets(trec.fm_lines, "parent-child"):
+            continue
+        out.append(target)
+    return out
+
+
+def note_reversed_parent_edges(be, parent, *, prog):
+    """One stderr line when `parent` itself carries parent-child edges.
+
+    The `--parent` result stays the contract's answer (issues carrying an
+    edge TO `parent`); this notice is what keeps it from silently
+    under-reporting a family recorded the other way round. stderr only, so
+    `--json` stdout keeps its shape and the exit code is unchanged.
+    """
+    targets = reversed_parent_edge_targets(be, parent)
+    if not targets:
+        return
+    shown = ", ".join(targets)
+    example = targets[0]
+    print(f"{prog}: note: --parent {parent}: {parent} itself carries "
+          f"parent-child edge(s) to {shown}; the child carries the edge, "
+          f"so these read as {parent}'s own parent(s) and are not listed. "
+          "If any is a child recorded in reverse, move the edge onto the "
+          f"child: issue dep remove {parent} parent-child:{example} && "
+          f"issue dep add {example} parent-child:{parent}",
+          file=sys.stderr)
 
 
 def add_value_set_flag(p: argparse.ArgumentParser, flag: str, *,

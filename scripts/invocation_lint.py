@@ -20,8 +20,9 @@ against the committed ground truth:
 
 Scope, declared per the IM-283 acceptance criteria:
 
-  IN   docs/plan.md, CLAUDE.md, and the release-ceremony doc and
-       surface-governance rule (IM-315) -- the files a session acts on
+  IN   docs/plan.md, CLAUDE.md, the release-ceremony doc and
+       surface-governance rule (IM-315), and the parallel-work usage
+       patterns doc (IM-347) -- the files a session acts on
   OUT  docs/releases.md, CHANGELOG.md -- history by construction; checking
        them would fail every past release entry
 
@@ -76,6 +77,7 @@ DOC_PATHS = (
     "CLAUDE.md",
     "docs/release-ceremony.md",
     ".claude/rules/surface-governance.md",
+    "docs/usage-patterns.md",
 )
 
 DISPATCHER_FLAGS = {"--help", "-h", "--version"}

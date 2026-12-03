@@ -33,6 +33,7 @@ from validate import (  # noqa: E402  -- path set above
     ALLOWED_PRIORITIES,
     ValidationResult,
     Violation,
+    check_mutual_parent_child,
     validate_file,
     validate_text,
 )
@@ -496,6 +497,80 @@ class TestDependsOnLint(unittest.TestCase):
         seen = set(codes(r))
         self.assertIn("invalid-dep-kind", seen)
         self.assertIn("malformed-dep-target", seen)
+
+
+class TestMutualParentChild(unittest.TestCase):
+    """IM-335: two issues carrying parent-child edges to each other.
+
+    The child carries the edge and its target is the parent, so a mutual
+    pair means one edge is reversed. The check is cross-file, over the
+    results of one run.
+    """
+
+    def _issue(self, issue_id, dep_block=""):
+        text = VALID_FRONTMATTER.replace("id: IM-001", f"id: {issue_id}")
+        text = text.replace("changelog:\n---", "changelog:\n" + dep_block + "---")
+        return validate_text(Path(f"{issue_id}.md"), text)
+
+    def _pc(self, *targets):
+        return "depends_on:\n" + "".join(
+            f"  - to: {t}\n    type: parent-child\n" for t in targets)
+
+    def test_mutual_pair_flags_both_sides(self):
+        a = self._issue("IM-010", self._pc("IM-011"))
+        b = self._issue("IM-011", self._pc("IM-010"))
+        check_mutual_parent_child([a, b])
+        for r, other in ((a, "IM-011"), (b, "IM-010")):
+            self.assertFalse(r.ok)
+            hits = [v for v in r.violations if v.code == "mutual-parent-child"]
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0].field, "depends_on")
+            self.assertEqual(hits[0].value, other)
+
+    def test_child_carries_edge_not_flagged(self):
+        child = self._issue("IM-010", self._pc("IM-011"))
+        parent = self._issue("IM-011")
+        check_mutual_parent_child([child, parent])
+        self.assertTrue(child.ok and parent.ok)
+
+    def test_parent_blocks_member_is_not_reversed_membership(self):
+        child = self._issue("IM-010", self._pc("IM-011"))
+        parent = self._issue(
+            "IM-011", "depends_on:\n  - to: IM-010\n    type: blocks\n")
+        check_mutual_parent_child([child, parent])
+        self.assertTrue(child.ok and parent.ok)
+
+    def test_targets_canonicalized(self):
+        a = self._issue("IM-010", self._pc("IM-11"))
+        b = self._issue("IM-011", self._pc("IM-0010"))
+        check_mutual_parent_child([a, b])
+        self.assertIn("mutual-parent-child", codes(a))
+        self.assertIn("mutual-parent-child", codes(b))
+
+    def test_cross_prefix_pair_flagged(self):
+        a = self._issue("IM-010", self._pc("RM-005"))
+        b = validate_text(
+            Path("RM-005.md"),
+            VALID_FRONTMATTER.replace("id: IM-001", "id: RM-005").replace(
+                "changelog:\n---",
+                "changelog:\n" + self._pc("IM-010") + "---"))
+        check_mutual_parent_child([a, b])
+        self.assertIn("mutual-parent-child", codes(a))
+        self.assertIn("mutual-parent-child", codes(b))
+
+    def test_partner_absent_from_run_not_flagged(self):
+        a = self._issue("IM-010", self._pc("IM-011"))
+        check_mutual_parent_child([a])
+        self.assertTrue(a.ok)
+
+    def test_self_edge_flagged(self):
+        a = self._issue("IM-010", self._pc("IM-010"))
+        check_mutual_parent_child([a])
+        self.assertEqual(codes(a), ["mutual-parent-child"])
+
+    def test_not_serialized_into_result_dict(self):
+        a = self._issue("IM-010", self._pc("IM-011"))
+        self.assertEqual(set(a.to_dict()), {"file", "valid", "violations"})
 
 
 class TestValidateFile(unittest.TestCase):

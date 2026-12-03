@@ -34,6 +34,7 @@ import frontmatter  # noqa: E402
 import graph  # noqa: E402
 import idresolve  # noqa: E402
 import lease  # noqa: E402
+import phaseguard  # noqa: E402
 
 GUARDED_FIELDS = {
     "status": "use `issue transition` to change status",
@@ -726,6 +727,19 @@ def edit_transform(
             # prefixes. An empty set still case-folds + int-normalizes,
             # so legacy mode is fine.
             known_prefixes = set() if be.legacy else be.scopes()
+            # The parent-child targets this edit newly adds (a re-add of an
+            # edge already present stays an idempotent no-op, unchecked).
+            before = {
+                (idresolve.canonicalize_target(e.get("to") or "", None),
+                 e.get("type"))
+                for e in (deps.get_deps(fm_lines) or [])
+            }
+            joined = [
+                a[1] for a in dep_actions
+                if a[0] == "add-dep" and a[2] == "parent-child"
+                and (idresolve.canonicalize_target(a[1], None),
+                     "parent-child") not in before
+            ]
             summary["dep_actions"] = _apply_dep_actions(
                 fm_lines, dep_actions, known_prefixes
             )
@@ -746,6 +760,13 @@ def edit_transform(
                     if e.get("type") == "blocks" and e.get("to")
                 ]
                 graph.detect_blocks_cycle(be, issue_id, blocks_targets)
+            # Closed-phase join guard [-> IM-338]: an active issue may not
+            # become a member of a done/cancelled phase. Store mode only,
+            # like the cycle guard (the parent may live in another prefix).
+            if joined and not be.legacy:
+                phaseguard.check_join(
+                    be, frontmatter.get_field(fm_lines, "id") or record.id,
+                    frontmatter.get_field(fm_lines, "status"), joined)
 
         for field, value in sets:
             if field in GUARDED_FIELDS:

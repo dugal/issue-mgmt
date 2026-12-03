@@ -103,6 +103,7 @@ its `/issue-*` Claude Code skill (or a note that it ships without one).
 ### complete -- move an issue to done
 - Replaces: two hand transitions; an `open` issue passes through in-progress atomically.
 - Example: `issue complete IM-024 --reason "all acceptance checks passed"`
+- A `phase` with active parent-child children refuses (exit 1, `reason=open-children`, children listed); `--allow-open-children` closes it anyway and records them. Same on `cancel` and `transition`.
 - Skill: `/issue-complete`
 
 ### cancel -- move an issue to cancelled (never delete)
@@ -139,6 +140,10 @@ its `/issue-*` Claude Code skill (or a note that it ships without one).
 ### dep -- author or read depends_on edges
 - Replaces: hand-editing the `depends_on:` YAML block (and risking a cycle).
 - Example: `issue dep add IM-102 parent-child:IM-101 --dep-note "spun out"`
+- Direction rule: the CHILD carries a parent-child edge and its target is the
+  parent (`issue dep add CHILD parent-child:PARENT`), never the reverse. A
+  reversed edge drops the member out of `--parent`; `issue admin validate`
+  flags any pair of issues that each name the other as parent.
 - Example: `issue dep list IM-102`
 - Skill: `/issue-dep`
 
@@ -271,6 +276,8 @@ issue dep add IM-102 blocks:IM-101 --dep-note "needs the lib landed first"
 issue dep list IM-102
 ```
 A `blocks` edge that would close a cycle is refused (exit 1) before any write.
+A `parent-child` edge from an active issue to a done/cancelled `phase` is refused
+(exit 1, `reason=closed-phase`); reopen the phase or attach to an open one.
 
 ### Read one section instead of the whole file
 ```
