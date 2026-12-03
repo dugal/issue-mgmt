@@ -46,6 +46,7 @@ import backend  # noqa: E402  (lib/ is on sys.path via the entrypoint)
 import editcore as _ei  # noqa: E402  -- shared ordered-flag action + reader
 import frontmatter as _fm  # noqa: E402
 import repo as _repo  # noqa: E402
+import validate as _validate_mod  # noqa: E402  -- owns the type list
 
 from . import common
 
@@ -71,7 +72,7 @@ SURFACE_STRUCTURED_ERRORS = "converted"
 # undeclared; `tests/test_surface_ambient_fields.py` measures it.
 SURFACE_RECORD_FIELDS = ("created",)
 
-VALID_TYPES = ("bug", "feature", "chore", "spike", "decision")
+VALID_TYPES = _validate_mod.ALLOWED_TYPES
 VALID_PRIORITIES = ("high", "medium", "low")
 
 _DESCRIPTION = """\
@@ -488,7 +489,7 @@ def _run_inner(args, section_pairs, from_file_staged) -> int:
             return 1
     elif len(words) == 0:
         title = input("Title: ")
-        type_ = input("Type [bug/feature/chore/spike/decision]: ")
+        type_ = input(f"Type [{'/'.join(VALID_TYPES)}]: ")
         if not _validate(type_, VALID_TYPES, "type", args.json_mode):
             return 1
         priority = input("Priority [high/medium/low]: ")

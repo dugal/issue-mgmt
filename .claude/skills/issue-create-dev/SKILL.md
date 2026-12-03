@@ -1,6 +1,6 @@
 ---
 name: issue-create-dev
-description: Create a new issue file in the issue store via the issue create CLI. Wraps issue.create. Use to file bugs, features, chores, spikes, or decisions surfaced during a session.
+description: Create a new issue file in the issue store via the issue create CLI. Wraps issue.create. Use to file bugs, features, chores, spikes, decisions, or phase parents surfaced during a session.
 user-invocable: true
 ---
 
@@ -23,7 +23,7 @@ This is one of the six workflow-side skills (create, start, complete, cancel, bl
 ## Parameters
 
 - `<title>` (required) -- quoted human-readable title. Do not include the issue ID; the CLI assigns it.
-- `<type>` (required) -- one of `bug | feature | chore | spike | decision`.
+- `<type>` (required) -- one of `bug | feature | chore | spike | decision | phase`.
 - `<priority>` (required) -- one of `high | medium | low`.
 
 Optional flags forwarded to `issue create`:

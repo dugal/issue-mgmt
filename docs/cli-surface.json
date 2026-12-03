@@ -10,8 +10,8 @@
   "generated_by": "scripts/cli-surface",
   "schema": 2,
   "totals": {
-    "flag_names": 64,
-    "flag_registrations": 231,
+    "flag_names": 65,
+    "flag_registrations": 234,
     "verbs": 29
   },
   "verbs": [
@@ -3907,6 +3907,25 @@
           "const": null,
           "default": null,
           "default_suppressed": false,
+          "dest": "parent",
+          "hidden": false,
+          "metavar": "ID[,ID...]",
+          "mutex_group": null,
+          "name": "--parent",
+          "names": [
+            "--parent"
+          ],
+          "nargs": null,
+          "source": "local",
+          "synonym_of": null,
+          "type": null
+        },
+        {
+          "action": "append",
+          "choices": null,
+          "const": null,
+          "default": null,
+          "default_suppressed": false,
           "dest": "prefix",
           "hidden": false,
           "metavar": "PFX[,PFX...]",
@@ -4339,6 +4358,25 @@
           "const": null,
           "default": null,
           "default_suppressed": false,
+          "dest": "parent",
+          "hidden": false,
+          "metavar": "ID[,ID...]",
+          "mutex_group": null,
+          "name": "--parent",
+          "names": [
+            "--parent"
+          ],
+          "nargs": null,
+          "source": "local",
+          "synonym_of": null,
+          "type": null
+        },
+        {
+          "action": "append",
+          "choices": null,
+          "const": null,
+          "default": null,
+          "default_suppressed": false,
           "dest": "prefix",
           "hidden": false,
           "metavar": "PFX[,PFX...]",
@@ -4473,6 +4511,25 @@
           ],
           "nargs": "?",
           "source": "common.add_json_field_flag",
+          "synonym_of": null,
+          "type": null
+        },
+        {
+          "action": "append",
+          "choices": null,
+          "const": null,
+          "default": null,
+          "default_suppressed": false,
+          "dest": "parent",
+          "hidden": false,
+          "metavar": "ID[,ID...]",
+          "mutex_group": null,
+          "name": "--parent",
+          "names": [
+            "--parent"
+          ],
+          "nargs": null,
+          "source": "local",
           "synonym_of": null,
           "type": null
         },

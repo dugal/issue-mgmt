@@ -23,7 +23,7 @@ import storeresolve  # noqa: E402
 
 # Single source of the consolidated CLI version. `stamp-version` rewrites
 # this line at release time (directory-wide scan; see docs/releases.md).
-VERSION = "v3.9.0"
+VERSION = "v3.10.0"
 
 # <PREFIX>-NNN, prefix ^[A-Z][A-Z0-9]{1,7}$. Aliased to the single shared
 # grammar in lib/idresolve.py -- do not re-derive it here.
@@ -119,6 +119,64 @@ def add_prefix_scope_flag(p: argparse.ArgumentParser, *, help=None) -> None:
         help=help or "Repeatable/comma-separated. Limit to these prefixes "
                      "(OR within the flag).",
     )
+
+
+def add_parent_filter_flag(p: argparse.ArgumentParser) -> None:
+    """`--parent ID[,ID...]`: restrict to children of these issues (IM-329).
+
+    One spelling on every verb that filters an issue set (`ready`, `list`,
+    and `search` through the shared engine), registered here so the value
+    space cannot diverge between them -- the same repeatable/comma list as
+    every other filter.
+    """
+    add_value_set_flag(
+        p, "--parent", dest="parent", metavar="ID[,ID...]",
+        help="Repeatable/comma-separated. Restrict to issues carrying a "
+             "parent-child edge to one of these issues (OR within the "
+             "flag; an issue with several parents matches each).",
+    )
+
+
+def resolve_parent_scope(raw, be, *, prog, json_mode=False):
+    """Parse and canonicalize a `--parent` scope. Mirrors the prefix scope.
+
+    Returns ``(parents, rc)``: the set of canonical parent ids, or None when
+    the flag was absent; ``rc`` is an exit code when the scope is unusable.
+    A scope naming nothing, a malformed id, and an id the store does not
+    hold are each exit 2 (IM-238's rule, as for `--prefix`): a typo'd parent
+    would otherwise be indistinguishable from a parent with no children.
+    """
+    import errors as _errors  # noqa: E402
+    import search as _search  # noqa: E402
+
+    if raw is None:
+        return None, None
+    ids = _search.parse_csv_set(raw)
+
+    def _refuse(message, reason, **fields):
+        emit_error(_errors.UsageError(message, flag="--parent",
+                                      reason=reason, **fields),
+                   prog=prog, json_mode=json_mode)
+        return None, _errors.EXIT_USAGE
+
+    if not ids:
+        shown = raw if isinstance(raw, str) else ",".join(raw)
+        return _refuse("--parent was given but names no issue after "
+                       f"parsing {shown!r}; drop the flag to read every "
+                       "issue", "empty-parent-scope")
+    out = set()
+    for raw_id in sorted(ids):
+        try:
+            res = be.resolve(raw_id)
+        except ValueError:
+            return _refuse(f"--parent {raw_id!r} is not an issue id "
+                           "(expected PREFIX-NNN)", "bad-parent-id",
+                           value=raw_id)
+        if not res.exists:
+            return _refuse(f"--parent {raw_id!r}: no such issue in this "
+                           "store", "unknown-parent", value=res.id)
+        out.add(idresolve.canonicalize_target(res.id, None) or res.id)
+    return out, None
 
 
 def add_value_set_flag(p: argparse.ArgumentParser, flag: str, *,

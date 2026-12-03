@@ -11,7 +11,7 @@ Public surface:
     class IssueMatch          -- one result row; `to_dict()` is the
                                  authoritative --json shape and
                                  `json_fields()` its key tuple
-    class FrontmatterFilter   -- prefix / status / type allowlists; AND across fields
+    class FrontmatterFilter   -- prefix / status / type / parent allowlists; AND across fields
     class SubstringMatcher    -- case-insensitive (default) literal substring
     class RegexMatcher        -- Python re; --syntax regex
     class NoBodyFilter        -- empty query: pass-through, populates no body_matches
@@ -41,6 +41,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional, Set
 
+import deps
 import frontmatter
 import idresolve
 import storescan
@@ -182,11 +183,14 @@ def build_matcher(
 
 @dataclass
 class FrontmatterFilter:
-    """AND-of-allowlists for prefix / status / type. None means accept-all."""
+    """AND-of-allowlists for prefix / status / type / parent. None means
+    accept-all. `parents` holds canonical ids; an issue passes when any of
+    its parent-child edges points at one of them (IM-329)."""
 
     prefixes: Optional[Set[str]] = None
     statuses: Optional[Set[str]] = None
     types: Optional[Set[str]] = None
+    parents: Optional[Set[str]] = None
 
     def accepts(self, fm_lines, id_value: str) -> bool:
         if self.prefixes is not None:
@@ -200,6 +204,9 @@ class FrontmatterFilter:
         if self.types is not None:
             ftype = frontmatter.get_field(fm_lines, "type")
             if ftype not in self.types:
+                return False
+        if self.parents is not None:
+            if not deps.edge_targets(fm_lines, "parent-child") & self.parents:
                 return False
         return True
 

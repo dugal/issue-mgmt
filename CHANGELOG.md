@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+## [v3.10.0] - 2026-12-03
+
+### Added
+- New issue type `phase`, for the parent record of a phase planned in the
+  issue graph (a delivery container: members gated by `blocks` edges, one
+  branch, merged and released as a unit). Accepted by `issue create`,
+  `issue edit --set type=`, and `issue admin validate`; filterable with
+  `--type phase` on `issue list` / `issue search`, and reported as
+  `"type": "phase"` in `issue ready --json`. The allowed-types list now
+  lives in one place, so create and validate can no longer disagree
+  (IM-331)
+- `--parent ID[,ID...]` on `issue list`, `issue search`, and `issue ready`:
+  restrict the result to issues carrying a parent-child edge to one of the
+  named issues -- the whole-phase view. `issue list --parent <phase>` shows
+  every member with its status, including members the parent does not
+  block; `issue ready --parent <phase>` is the claimable work in one phase.
+  Cross-prefix children and multi-parent issues are matched. A malformed id,
+  an id the store does not hold, or an empty list is exit 2
+  (`reason=bad-parent-id` / `unknown-parent` / `empty-parent-scope`)
+  (IM-329)
+
+### Fixed
+- `issue complete`, `issue cancel`, and `issue transition <id> done|cancelled`
+  now release any claim in the same commit as the status change: `claim:` and
+  `lease_until` are cleared, `claim_generation` is preserved, and
+  `claim: released on <state>` is recorded in Implementation Notes. A closed
+  issue no longer shows a holder, and an `issue transition --release` is no
+  longer needed after closing it. `--json` reports the release under
+  `changes.claim_released` (`null` when there was no claim) (IM-312)
+
 ## [v3.9.0] - 2026-12-03
 
 ### Added

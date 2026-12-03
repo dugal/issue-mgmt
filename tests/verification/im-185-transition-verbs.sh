@@ -140,6 +140,56 @@ ISSUE_STORE_ROOT="$STORE" "$ISSUE" cancel IM-014 --reason "not pursued" >/dev/nu
 assert_file_contains 'branch: ""' "$STORE/IM/IM-014.md" \
     "cancelling clears the stale branch field"
 
+echo "== [A4] terminal transitions release the claim in the same commit; non-terminal ones do not =="
+LIVE_CLAIM=(
+    "claim:"
+    "  assignee: carol"
+    "  claimed_at: 2026-07-01T00:00:00Z"
+    "lease_until: 2099-01-01T00:00:00Z"
+    "claim_generation: 4"
+)
+# assert_terminal_release <id> <state> <verb...>: run the verb, then check
+# the committed HEAD copy (not just the working file) carries no holder.
+assert_terminal_release() {
+    local id="$1" state="$2"; shift 2
+    make_issue "$id" in-progress "${LIVE_CLAIM[@]}"
+    ISSUE_STORE_ROOT="$STORE" "$ISSUE" "$@" >/dev/null 2>&1
+    local committed lastmsg
+    committed=$(cd "$STORE" && git show "HEAD:IM/$id.md")
+    lastmsg=$(cd "$STORE" && git log -1 --format=%s -- "IM/$id.md")
+    # COVERS: state.terminal-releases-claim
+    assert_eq "transition $id $state" "$(printf '%s' "$lastmsg" | sed 's/ -- .*//')" \
+        "'$*' lands as one transition commit"
+    # COVERS: state.terminal-releases-claim
+    assert_contains "status: $state" "$committed" "'$*' committed status: $state"
+    # COVERS: state.terminal-releases-claim
+    if printf '%s\n' "$committed" | grep -qE '^(claim:|lease_until:)'; then
+        fail "'$*' left claim:/lease_until in the committed issue"
+    else
+        pass "'$*' cleared claim: and lease_until in the same commit"
+    fi
+    # COVERS: state.terminal-releases-claim
+    assert_contains "claim_generation: 4" "$committed" \
+        "'$*' preserved claim_generation"
+    # COVERS: state.terminal-releases-claim
+    assert_contains "$TODAY: claim: released on $state (was carol, generation 4 preserved)" \
+        "$committed" "'$*' recorded the release in Implementation Notes"
+}
+assert_terminal_release IM-015 done complete IM-015 --summary "shipped"
+assert_terminal_release IM-016 cancelled cancel IM-016 --reason "not pursued"
+assert_terminal_release IM-017 done transition IM-017 done
+
+make_issue IM-018 in-progress "${LIVE_CLAIM[@]}"
+ISSUE_STORE_ROOT="$STORE" "$ISSUE" block IM-018 --reason "waiting" >/dev/null 2>&1
+# COVERS: state.terminal-releases-claim
+assert_file_contains "status: blocked" "$STORE/IM/IM-018.md" "block flips to blocked"
+# COVERS: state.terminal-releases-claim
+assert_file_contains "assignee: carol" "$STORE/IM/IM-018.md" \
+    "a non-terminal transition leaves the claim untouched"
+# COVERS: state.terminal-releases-claim
+assert_file_missing "claim: released" "$STORE/IM/IM-018.md" \
+    "a non-terminal transition records no release"
+
 echo "== [B] issue complete: in-progress -> done is a plain single-line transition =="
 make_issue IM-002 in-progress
 ISSUE_STORE_ROOT="$STORE" "$ISSUE" complete IM-002 >/dev/null 2>&1

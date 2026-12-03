@@ -22,7 +22,7 @@ Schema (canonical for v2.x; matches docs/spec.md and ISSUE-TEMPLATE.md):
 Required frontmatter:
     id        ^[A-Z][A-Z0-9]{1,7}-\\d+$
     title     non-empty string
-    type      bug | feature | chore | spike | decision
+    type      bug | feature | chore | spike | decision | phase
     status    open | in-progress | blocked | done | cancelled
     priority  high | medium | low
     created   YYYY-MM-DD
@@ -70,7 +70,10 @@ except Exception:  # pragma: no cover
         _parse_fm_dict = None
 
 
-ALLOWED_TYPES = ("bug", "feature", "chore", "spike", "decision")
+# The one list of issue types. `issue create` imports it rather than keeping
+# its own copy; `phase` marks the parent record of a graph-planned phase
+# (see docs/spec.md "Issue types").
+ALLOWED_TYPES = ("bug", "feature", "chore", "spike", "decision", "phase")
 ALLOWED_STATUSES = ("open", "in-progress", "blocked", "done", "cancelled")
 ALLOWED_PRIORITIES = ("high", "medium", "low")
 ALLOWED_DEP_KINDS = IM_DEP_KINDS

@@ -77,6 +77,7 @@ Examples:
   issue search "\\bTODO\\b" --syntax regex --case-sensitive
   issue search "lucene" --json
   issue search "lock" --prefix IM --json id,title,status
+  issue search "lock" --parent IM-012       # only among one parent's children
 
 Was (flat binary, removed in v3): search-issues "concurrent edit"
 """
@@ -117,6 +118,7 @@ def register(subparsers):
         help="Repeatable/comma-separated. Match only these frontmatter "
              "type values.",
     )
+    common.add_parent_filter_flag(p)
     common.add_json_field_flag(p)
     common.add_store_flag(p)
     common.add_version_flag(p)
@@ -177,10 +179,27 @@ def run(args) -> int:
     if rc is not None:
         return rc
 
+    parents, rc = common.resolve_parent_scope(
+        args.parent, be, prog="issue search",
+        json_mode=jsonfields.json_enabled(args.json_mode),
+    )
+    if rc is not None:
+        return rc
+    if parents is not None:
+        # The filter reads parent-child edges (IM-329); a backend that
+        # cannot hold them cannot answer. The top-level --json array has
+        # no `advisory` key to carry a best-effort strength in.
+        _advisory, rc = common.require_capabilities(
+            be, ("deps.parent-child",), prog="issue search",
+            json_mode=jsonfields.json_enabled(args.json_mode))
+        if rc is not None:
+            return rc
+
     ff = search.FrontmatterFilter(
         prefixes=prefixes,
         statuses=search.parse_csv_set(args.status),
         types=search.parse_csv_set(args.type),
+        parents=parents,
     )
 
     matches = search.search(be, matcher, ff)

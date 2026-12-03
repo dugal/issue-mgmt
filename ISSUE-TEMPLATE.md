@@ -1,7 +1,7 @@
 ---
 id: ISSUE-NNN
 title: "Short imperative description"
-type: bug | feature | chore | spike | decision
+type: bug | feature | chore | spike | decision | phase
 status: open | in-progress | blocked | done | cancelled
 priority: high | medium | low
 created: YYYY-MM-DD

@@ -212,7 +212,9 @@ view (exit 5), escalate on not-claimable (exit 7).
   issue back until its blocker is done; `parent-child`, `related`, and
   `discovered-from` record structure without ordering. `issue ready` computes
   the claimable set from these edges directly. A `blocks` edge that would close
-  a cycle is refused before the write commits.
+  a cycle is refused before the write commits. A phase is an issue of type
+  `phase` whose children are its members; `--parent <phase>` on `list` /
+  `ready` shows the whole phase.
 - **The TTL lease.** `claim` / `lease_until` / `claim_generation` frontmatter,
   set atomically, give parallel actors a real claim with a fencing counter that
   survives release and reap, so a paused actor cannot write through a
@@ -289,12 +291,12 @@ is lock-free.
 | `issue create` | Create an issue (non-interactive, or interactive from a terminal -- a bare invocation on non-TTY stdin exits 2 naming the non-interactive form); seeds sections via `--set-section NAME=TEXT` or `--set-section-file NAME=PATH` (`-` = stdin), or the whole body via `--from-file` (replaces the template, so its sections are absent unless the file carries them) |
 | `issue show` | Read an issue end-to-end, or only frontmatter / named sections; multi-id batch |
 | `issue transition` | Drive the state machine; convenience verbs `start` / `complete` / `cancel` / `block` / `unblock`; lease flags `--claim` / `--renew` / `--release` |
-| `issue ready` | Readiness computed from frontmatter; rows carry `priority` / `type` / `created` so work can be ranked in one call; `--actor` hides others' leases; `--limit` caps the ready list without silent truncation; `--filtered all` explains what is not claimable |
+| `issue ready` | Readiness computed from frontmatter; rows carry `priority` / `type` / `created` so work can be ranked in one call; `--actor` hides others' leases; `--limit` caps the ready list without silent truncation; `--parent` scopes it to one phase's members; `--filtered all` explains what is not claimable |
 | `issue edit` | Frontmatter and section edits; multi-section atomic; section bodies inline or from a file (`--replace-file`, `--add-section NAME --body-file PATH`); whole-body `--replace-body-file`; refuses guarded fields |
 | `issue note` | Append a date-stamped line to `## Implementation Notes` (created if absent) or any existing section |
 | `issue dep` | Author `depends_on` edges (`add` / `remove` / `list`) |
-| `issue search` | Title + body text search; OR-within / AND-across frontmatter filters |
-| `issue list` | Filter-only enumeration (prefix / status / type; each filter takes a comma list or repeats, and mixing them unions) |
+| `issue search` | Title + body text search; OR-within / AND-across frontmatter filters (prefix / status / type / parent) |
+| `issue list` | Filter-only enumeration (prefix / status / type / parent; each filter takes a comma list or repeats, and mixing them unions) |
 | `issue index` | Grouped-by-status board |
 | `issue capabilities` | What this repo's backend guarantees: each capability (leases, dependency kinds, `blocked`, history, sections, conditional writes) and whether it is `enforced`, `advisory`, or `unsupported` |
 

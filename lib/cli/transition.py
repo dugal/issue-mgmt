@@ -184,6 +184,35 @@ def append_note_line(body_text, note):
     return frontmatter.append_or_create_section(body_text, NOTES_SECTION, note)
 
 
+def release_on_terminal(fm_lines, body_text, today, target_state, summary):
+    """Clear any claim on a transition into a terminal state.
+
+    A done/cancelled issue has no holder, the same way it has no active
+    branch: the `claim:` block and `lease_until` are removed,
+    `claim_generation` is preserved (the next claim, should the issue
+    ever reopen, bumps from it), and the release is recorded in
+    Implementation Notes -- all inside the transition's own single
+    write. Without this a closed issue showed a holder until the reaper
+    found the lapsed lease and committed a `reap` on a closed record.
+    Mutates `fm_lines` and `summary`; returns the new body text.
+    """
+    claim = lease.get_claim(fm_lines)
+    if claim is None:
+        return body_text
+    generation = lease.get_claim_generation(fm_lines)
+    body_text = append_note_line(
+        body_text,
+        f"{today}: claim: released on {target_state} "
+        f"(was {claim.get('assignee')}, generation {generation} preserved)",
+    )
+    lease.clear_claim(fm_lines)
+    summary["claim_released"] = {
+        "assignee": claim.get("assignee"),
+        "claim_generation": generation,
+    }
+    return body_text
+
+
 def append_transition_note(body_text, today, old_state, new_state, reason):
     note = f"{today}: status: {old_state} -> {new_state}"
     if reason:
@@ -272,6 +301,7 @@ def apply_transition(be, issue_id, target_state, branch, reason,
                 "old": current, "new": target_state, "no_op": no_op,
             },
             "branch_change": None,
+            "claim_released": None,
             "reason": reason,
             "note_appended": False,
         }
@@ -305,6 +335,11 @@ def apply_transition(be, issue_id, target_state, branch, reason,
                 body_text, today, current, target_state, reason
             )
             summary["note_appended"] = True
+
+        if target_state in TERMINAL_STATES:
+            body_text = release_on_terminal(
+                fm_lines, body_text, today, target_state, summary
+            )
 
         frontmatter.set_field(fm_lines, "updated", today)
         out["text"] = frontmatter.serialize_issue(fm_lines, body_text)
@@ -348,6 +383,7 @@ def apply_complete(be, issue_id, reason, lock_timeout, *,
                 "old": current, "new": "done", "no_op": current == "done",
             },
             "branch_change": None,
+            "claim_released": None,
             "reason": reason,
             "note_appended": False,
             "passthrough": passthrough,
@@ -386,6 +422,10 @@ def apply_complete(be, issue_id, reason, lock_timeout, *,
         if old_branch:
             frontmatter.set_field(fm_lines, "branch", "")
             summary["branch_change"] = {"old": old_branch, "new": ""}
+
+        body_text = release_on_terminal(
+            fm_lines, body_text, today, "done", summary
+        )
 
         frontmatter.set_field(fm_lines, "updated", today)
         out["text"] = frontmatter.serialize_issue(fm_lines, body_text)

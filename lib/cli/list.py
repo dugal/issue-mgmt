@@ -31,7 +31,7 @@ from . import common
 
 VERB = "list"
 TIER = "tier1"
-SUMMARY = "list issues by prefix/status/type (filters only, no text query)"
+SUMMARY = "list issues by prefix/status/type/parent (filters only, no text query)"
 ORDER = 40
 
 # Surface-manifest declarations (IM-245); protocol table in lib/cli/__init__.py.
@@ -53,7 +53,7 @@ Enumerate issues by frontmatter filters -- no body text query. Read-only:
 no locks acquired. This is `issue search` with the text query fixed empty;
 use `issue search QUERY` when you have body text to match.
 
-Filters (--prefix, --status, --type) accept comma-separated lists
+Filters (--prefix, --status, --type, --parent) accept comma-separated lists
 (OR within a flag, AND across flags). With no filters, every issue is
 listed. Default output is TSV (id<TAB>status<TAB>priority<TAB>title) in scan
 order; --json emits a top-level array of per-issue objects (body_matches is
@@ -73,6 +73,7 @@ Examples:
   issue list --prefix ABC --type bug
   issue list --prefix ABC,XYZ --status open --json
   issue list --prefix ABC --json id,title,status
+  issue list --parent ABC-012               # every child of a phase/epic
 """
 
 
@@ -97,6 +98,7 @@ def register(subparsers):
         help="Repeatable/comma-separated. Match only these frontmatter "
              "type values.",
     )
+    common.add_parent_filter_flag(p)
     common.add_json_field_flag(p)
     common.add_store_flag(p)
     common.add_version_flag(p)
@@ -138,10 +140,27 @@ def run(args) -> int:
     if rc is not None:
         return rc
 
+    parents, rc = common.resolve_parent_scope(
+        args.parent, be, prog="issue list",
+        json_mode=jsonfields.json_enabled(args.json_mode),
+    )
+    if rc is not None:
+        return rc
+    if parents is not None:
+        # The filter reads parent-child edges (IM-329); a backend that
+        # cannot hold them cannot answer. The top-level --json array has
+        # no `advisory` key to carry a best-effort strength in.
+        _advisory, rc = common.require_capabilities(
+            be, ("deps.parent-child",), prog="issue list",
+            json_mode=jsonfields.json_enabled(args.json_mode))
+        if rc is not None:
+            return rc
+
     ff = search.FrontmatterFilter(
         prefixes=prefixes,
         statuses=search.parse_csv_set(args.status),
         types=search.parse_csv_set(args.type),
+        parents=parents,
     )
 
     matches = search.search(be, matcher, ff)

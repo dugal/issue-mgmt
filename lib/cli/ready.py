@@ -102,6 +102,7 @@ Examples:
   issue ready --prefix ABC,XYZ --actor claude-code-w5 --json id,title
   issue ready --prefix ABC --json id,title,priority,type,created
   issue ready --prefix ABC --filtered all    # and why the rest are not
+  issue ready --parent ABC-012               # ready members of one phase
 """
 _EPILOG += common.CAPABILITY_EPILOG
 
@@ -126,6 +127,9 @@ def register(subparsers):
         p, help="Repeatable/comma-separated. Restrict the ready set to "
                 "these prefixes (e.g. ABC or ABC,XYZ).",
     )
+    # IM-329: the whole-phase view -- the ready subset of one parent's
+    # children. Same helper (and so the same value space) as list/search.
+    common.add_parent_filter_flag(p)
     # IM-241 / surface.explicit-output-mode: human-readable text is the
     # default on every verb and --json is the opt-in. `ready` defaulted to
     # JSON with a --text opt-out through v3.3.x -- the surface's only
@@ -205,6 +209,7 @@ def sweep_store(be):
             "title": frontmatter.get_field(fm_lines, "title") or "",
             "prefix": id_prefix(stem),
             "blocks_targets": blocks_targets,
+            "parent_targets": deps.edge_targets(fm_lines, "parent-child"),
             "fm_lines": fm_lines,
         }
     return records
@@ -239,11 +244,14 @@ def _sort_key(record):
     )
 
 
-def compute_ready(records, prefixes, actor, store=None):
+def compute_ready(records, prefixes, actor, store=None, parents=None):
+    # `parents` scopes candidates like `prefixes` does: blocker status is
+    # still resolved against the whole store (IM-329).
     candidates = sorted(
         (rec for rec in records.values()
          if rec["status"] == READY_SOURCE_STATUS
-         and (prefixes is None or rec["prefix"] in prefixes)),
+         and (prefixes is None or rec["prefix"] in prefixes)
+         and (parents is None or rec["parent_targets"] & parents)),
         key=_sort_key,
     )
     ready = []
@@ -362,11 +370,15 @@ def run(args):
         return rc
 
     # Readiness is computed from `blocks` edges; `--actor` reads the
-    # lease. A backend that cannot hold either cannot answer (IM-304).
+    # lease; `--parent` reads parent-child edges. A backend that cannot
+    # hold a needed one cannot answer (IM-304).
+    needs = ["deps.blocks"]
+    if args.actor is not None:
+        needs.append("claim.lease")
+    if args.parent is not None:
+        needs.append("deps.parent-child")
     advisory, rc = common.require_capabilities(
-        be, ("deps.blocks", "claim.lease") if args.actor is not None
-        else ("deps.blocks",),
-        prog=prog, json_mode=json_stderr)
+        be, tuple(needs), prog=prog, json_mode=json_stderr)
     if rc is not None:
         return rc
 
@@ -376,6 +388,11 @@ def run(args):
     prefixes, rc = common.resolve_prefix_scope(
         args.prefix, be, prog=prog, json_mode=json_stderr,
     )
+    if rc is not None:
+        return rc
+
+    parents, rc = common.resolve_parent_scope(
+        args.parent, be, prog=prog, json_mode=json_stderr)
     if rc is not None:
         return rc
 
@@ -393,7 +410,8 @@ def run(args):
 
     records = sweep_store(be)
     ready, filtered = compute_ready(
-        records, prefixes, args.actor, store=be.store_label())
+        records, prefixes, args.actor, store=be.store_label(),
+        parents=parents)
 
     if args.limit > 0 and len(ready) > args.limit:
         suppressed = len(ready) - args.limit

@@ -390,6 +390,69 @@ class ApplyTransition(unittest.TestCase):
         self.assertIn('branch: ""\n', text)
         self.assertEqual(summary["branch_change"], {"old": "feat-z", "new": ""})
 
+    def _claim(self):
+        tx.apply_lease_op(
+            self.be, "IM-999", "claim", "carol", 3600, None, 2.0,
+        )
+        return lease.get_claim_generation(
+            self._read().split("\n---\n", 1)[0].splitlines()
+        )
+
+    def _assert_released(self, summary, text, state, generation):
+        fm = text.split("\n---\n", 1)[0] + "\n"
+        self.assertNotIn("\nclaim:", fm)
+        self.assertNotIn("\nlease_until:", fm)
+        self.assertIn(f"claim_generation: {generation}\n", fm)
+        self.assertIn(
+            f"{self.today}: claim: released on {state} "
+            f"(was carol, generation {generation} preserved)",
+            text,
+        )
+        self.assertEqual(
+            summary["claim_released"],
+            {"assignee": "carol", "claim_generation": generation},
+        )
+
+    def test_done_transition_releases_claim(self):
+        gen = self._claim()
+        summary, text = tx.apply_transition(
+            self.be, "IM-999", target_state="done",
+            branch=None, reason=None, lock_timeout=2.0,
+        )
+        self._assert_released(summary, text, "done", gen)
+
+    def test_cancel_transition_releases_claim(self):
+        gen = self._claim()
+        summary, text = tx.apply_transition(
+            self.be, "IM-999", target_state="cancelled",
+            branch=None, reason="not pursued", lock_timeout=2.0,
+        )
+        self._assert_released(summary, text, "cancelled", gen)
+
+    def test_complete_releases_claim(self):
+        gen = self._claim()
+        summary, text = tx.apply_complete(
+            self.be, "IM-999", "all checks pass", 2.0,
+        )
+        self._assert_released(summary, text, "done", gen)
+
+    def test_non_terminal_transition_keeps_claim(self):
+        self._claim()
+        summary, text = tx.apply_transition(
+            self.be, "IM-999", target_state="blocked",
+            branch=None, reason="waiting", lock_timeout=2.0,
+        )
+        self.assertIn("assignee: carol", text)
+        self.assertIsNone(summary["claim_released"])
+
+    def test_terminal_without_claim_reports_no_release(self):
+        summary, text = tx.apply_transition(
+            self.be, "IM-999", target_state="cancelled",
+            branch=None, reason="not pursued", lock_timeout=2.0,
+        )
+        self.assertIsNone(summary["claim_released"])
+        self.assertNotIn("claim: released", text)
+
     def test_reason_appended_to_note_line(self):
         tx.apply_transition(
             self.be, "IM-999",

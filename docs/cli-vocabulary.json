@@ -369,6 +369,14 @@
       "meaning": "Override the date stamped on the appended note.",
       "value_space": "one/single/scalar"
     },
+    "parent-filter": {
+      "canonical": "--parent",
+      "dests": [
+        "parent"
+      ],
+      "meaning": "Restrict the result to issues carrying a parent-child edge to one of these issues.",
+      "value_space": "one/repeatable/list"
+    },
     "position-after": {
       "canonical": "--after",
       "dests": [
@@ -690,6 +698,9 @@
     },
     "--note": {
       "concept": "closing-note"
+    },
+    "--parent": {
+      "concept": "parent-filter"
     },
     "--prefix": {
       "concept": "prefix-scope"

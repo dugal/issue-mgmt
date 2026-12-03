@@ -15,14 +15,15 @@ Wraps the CLI subcommand that will be exposed as MCP tool `issue.list` in Phase 
 ## Invocation
 
 ```
-/issue-list-dev [--prefix PFX[,PFX...]] [--status S[,S...]] [--type T[,T...]] [--json]
+/issue-list-dev [--prefix PFX[,PFX...]] [--status S[,S...]] [--type T[,T...]] [--parent ID[,ID...]] [--json]
 ```
 
 ## Parameters
 
 - `--prefix PFX[,PFX...]` (optional) -- comma-separated prefix scope (e.g. `ABC`, `ABC,XYZ`). Omit for the whole store.
 - `--status S[,S...]` (optional) -- one or more of `open`, `in-progress`, `blocked`, `done`, `cancelled`.
-- `--type T[,T...]` (optional) -- one or more of `bug`, `feature`, `chore`, `spike`, `decision`.
+- `--type T[,T...]` (optional) -- one or more of `bug`, `feature`, `chore`, `spike`, `decision`, `phase`.
+- `--parent ID[,ID...]` (optional) -- only issues carrying a parent-child edge to one of these issues (cross-prefix; a multi-parent issue matches each parent). The whole-phase view: `--parent <phase id>` lists every member, including ones the parent does not block. An id the store does not hold is exit 2 (`reason=unknown-parent`), not an empty result.
 - `--json` (optional) -- emit structured per-issue records.
 
 If no filters are supplied, every issue in scope is listed.
@@ -50,6 +51,7 @@ This skill is read-only; exit code 3 (`concurrent-edit`) is not produced.
 /issue-list-dev --status in-progress
 /issue-list-dev --prefix ABC,XYZ --status open,blocked
 /issue-list-dev --type bug --json
+/issue-list-dev --parent ABC-012
 ```
 
 ## Notes

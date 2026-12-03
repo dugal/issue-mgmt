@@ -284,3 +284,23 @@ def split_operand(operand, kind=None, *, fused_required=False):
         validate_kind(kind)
     validate_target(target)
     return target, kind
+
+
+def edge_targets(fm_lines, kind):
+    """The set of canonical ids this issue's ``kind`` edges point at.
+
+    Targets are canonicalized syntactically (prefix upper-cased, number
+    zero-padded) so a caller comparing against a resolved id matches an
+    edge however its target was spelled. An edge with no `to`, or one that
+    is not an id shape, is skipped (``issue admin validate`` reports it).
+    Used by the `--parent` filter (IM-329): every parent-child edge counts,
+    so a multi-parent issue matches each of its parents.
+    """
+    out = set()
+    for edge in get_deps(fm_lines) or []:
+        if not isinstance(edge, dict) or edge.get("type") != kind:
+            continue
+        target = idresolve.canonicalize_target(edge.get("to") or "", None)
+        if target is not None:
+            out.add(target)
+    return out

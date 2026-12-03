@@ -61,8 +61,8 @@ Two ergonomics landed alongside this sheet. Confirm the exact behavior with
   issue dep add IM-102 blocks:im-84   # writes to: IM-084
   ```
 
-- **Multi-value filters take either form.** `--prefix`, `--status`, and
-  `--type` are repeatable AND comma-separated on every verb that offers
+- **Multi-value filters take either form.** `--prefix`, `--status`,
+  `--type`, and `--parent` are repeatable AND comma-separated on every verb that offers
   them, and mixing the two in one invocation resolves to the union. A
   repeated occurrence accumulates; it never silently replaces the previous
   one.
@@ -156,6 +156,10 @@ its `/issue-*` Claude Code skill (or a note that it ships without one).
 ### list -- filter-only enumeration (no text query)
 - Replaces: `ls` in the store dir, then eyeballing status.
 - Example: `issue list --prefix IM --status open --type bug`
+- Whole-phase view: `issue list --parent IM-332` lists every child of a
+  phase (or any parent) with its status -- including members the parent does
+  not block. `--parent` matches any parent-child edge, cross-prefix too, and
+  is spelled the same on `search` and `ready`.
 - Skill: `/issue-list`
 
 ### index -- grouped-by-status board
@@ -166,6 +170,7 @@ its `/issue-*` Claude Code skill (or a note that it ships without one).
 ### ready -- the ready-to-claim set
 - Replaces: manually checking which open issues have all their `blocks` deps done.
 - Example: `issue ready --prefix IM --actor claude-w5`
+- `issue ready --parent IM-332` narrows the ready set to one phase's members.
 - Answers "what can I claim". For "why can I not claim X", add `--filtered all`
   (off by default, and never bounded by `--limit`).
 - Skill: none directly -- `/issue-start` consumes it opportunistically.
@@ -311,7 +316,9 @@ Two non-empty cases a caller must not read as a zero result:
   set), so a typo is never indistinguishable from an empty scope. So is a
   `--prefix` that parses to nothing (`--prefix ""`, from an unset variable):
   exit 2, `reason=empty-prefix-scope`, never a silent widening to the whole
-  store.
+  store. `--parent` holds the same rule: a malformed id, an id the store does
+  not hold, or an empty list is exit 2 (`reason=bad-parent-id` /
+  `unknown-parent` / `empty-parent-scope`), never an empty child set.
 - A store that cannot be used -- none resolved, or a resolved root that is
   absent -- is a precondition failure (exit 1) carrying
   `error=precondition-failed reason=store-unresolvable`, not an empty result.
