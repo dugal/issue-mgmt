@@ -200,6 +200,23 @@ def edit_section(body_text: str, name: str, op: str, text: str) -> str:
     return "".join(new_lines)
 
 
+def append_or_create_section(body_text: str, name: str, text: str) -> str:
+    """Append text to the named section, creating it at the end if absent.
+
+    The one self-healing append shared by every writer of the audit
+    section: `transition`'s audit lines, the reaper's reap line, and
+    `issue note` (IM-278), so the three cannot disagree on what a missing
+    section means or on the bytes a created one gets.
+    """
+    if find_section(body_text, name) is None:
+        if body_text and not body_text.endswith("\n"):
+            body_text += "\n"
+        if body_text and not body_text.endswith("\n\n"):
+            body_text += "\n"
+        body_text += f"## {name}\n"
+    return edit_section(body_text, name, "append", text)
+
+
 def list_section_names(body_text: str) -> List[str]:
     """Return all level-2 section names in body_text, in document order.
 

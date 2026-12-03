@@ -129,12 +129,20 @@ NEEDS = (
     ("body.sections", ["edit", "ZZ-001", "--section", "Summary",
                        "--append", "more"]),
     ("body.sections", ["note", "ZZ-001", "a note"]),
+    ("body.sections", ["create", "sectioned probe", "bug", "low",
+                       "--repo", "proj", "--set-section", "Summary=Pitch."]),
+    # IM-316: the file-sourced seed addresses sections the same way.
+    ("body.sections", ["create", "file-seeded probe", "bug", "low",
+                       "--repo", "proj", "--set-section-file",
+                       "Summary=@SEED@"]),
 )
 
 # Verbs on the required core: they need no named capability, so they run
 # on a backend that supports none of them.
 CORE = (
     ["create", "third probe", "bug", "low", "--repo", "proj"],
+    ["create", "verbatim probe", "bug", "low", "--repo", "proj",
+     "--from-file", "@BODY@"],
     ["list"],
     ["search", "probe"],
     ["index"],
@@ -162,6 +170,8 @@ class _GapCase(unittest.TestCase):
         cwd = cls.root / "elsewhere"
         cwd.mkdir()
         cls.cwd = cwd
+        cls.seed = cls.root / "seed-body.md"
+        cls.seed.write_text("Seeded from a file.\n")
 
         def cli(*argv):
             subprocess.run(
@@ -197,6 +207,7 @@ class _GapCase(unittest.TestCase):
         Returns ``(exit_code, stdout, stderr)``.
         """
         store = self.store
+        argv = [a.replace("@SEED@", str(self.seed)) for a in argv]
 
         class _Backend(GapBackend):
             pass
@@ -332,7 +343,10 @@ class RefusalTests(_GapCase):
 
     def test_core_verbs_run_with_every_capability_unsupported(self):
         declared = {n: backend.UNSUPPORTED for n in backend.CAPABILITIES}
+        body = self.root / "verbatim-body.md"
+        body.write_text("## Summary\n\nVerbatim body.\n")
         for argv in CORE:
+            argv = [str(body) if a == "@BODY@" else a for a in argv]
             with self.subTest(argv=" ".join(argv)):
                 rc, _out, err = self.run_cli(argv + ["--json"], declared)
                 self.assertEqual(rc, 0, err)

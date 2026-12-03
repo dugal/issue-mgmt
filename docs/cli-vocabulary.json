@@ -492,12 +492,28 @@
       "meaning": "The body text for a section being added.",
       "value_space": "one/repeatable/scalar"
     },
+    "section-body-file": {
+      "canonical": "--body-file",
+      "dests": [
+        "body_file"
+      ],
+      "meaning": "The body text for a section being added, read from a file or stdin.",
+      "value_space": "one/repeatable/scalar"
+    },
     "section-seed": {
       "canonical": "--set-section",
       "dests": [
         "set_sections"
       ],
       "meaning": "Set a body section's content at creation time, as NAME=TEXT.",
+      "value_space": "one/repeatable/pair"
+    },
+    "section-seed-file": {
+      "canonical": "--set-section-file",
+      "dests": [
+        "set_section_files"
+      ],
+      "meaning": "Set a body section's content at creation time from a file or stdin, as NAME=PATH.",
       "value_space": "one/repeatable/pair"
     },
     "section-selector": {
@@ -599,6 +615,9 @@
     },
     "--body": {
       "concept": "section-body"
+    },
+    "--body-file": {
+      "concept": "section-body-file"
     },
     "--branch": {
       "concept": "working-branch"
@@ -722,6 +741,9 @@
     },
     "--set-section": {
       "concept": "section-seed"
+    },
+    "--set-section-file": {
+      "concept": "section-seed-file"
     },
     "--since": {
       "concept": "since-window"

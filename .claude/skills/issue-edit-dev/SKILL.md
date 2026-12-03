@@ -34,7 +34,7 @@ This skill sits on both sides of the split. Plain body and frontmatter edits on 
 - `--no-reindex` (optional) -- skip the auto-reindex after the edit.
 - `--lock-timeout <seconds>` (optional, default 5) -- per-issue lock acquisition timeout.
 
-Multi-section and structural ops (`--add-section`, `--rename-section`, `--remove-section`, `--move-section`) compose in one atomic invocation; see `issue edit --help` for the full surface.
+Multi-section and structural ops (`--add-section`, `--rename-section`, `--remove-section`, `--move-section`) compose in one atomic invocation; see `issue edit --help` for the full surface. A new section's body comes from `--add-section NAME --body TEXT` or, for multi-line or quote-bearing prose, `--add-section NAME --body-file PATH` (`-` = stdin) -- the file sibling of `--body`, as `--replace-file` is of `--replace`. Stdin can be named by at most one `--*-file` flag per call.
 
 Whole-body escape hatch: `--replace-body-file PATH` (`-` reads stdin) replaces the ENTIRE body below the frontmatter fence through the locked mutation path -- use it for body changes the section ops cannot express (e.g. editing a level-3 `###` subsection) instead of hand-editing the store file. The body is opaque (`## ` lines become real sections; no escaping-header check); frontmatter is untouched. Exclusive with section ops; composes with `--set`, dep ops, and `--if-unchanged-since SHA` (whole-body comparison).
 

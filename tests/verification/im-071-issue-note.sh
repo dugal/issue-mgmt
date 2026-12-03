@@ -247,6 +247,67 @@ STDERR=$(
 ) || RC=$?
 assert_eq "1" "$RC" "missing section exits 1"
 assert_contains "section not found" "$STDERR" "stderr names missing section"
+# IM-278: a named (non-default) section is never created silently -- the
+# miss names the exact recovery command instead.
+# COVERS: cli.note-creates-notes-section
+assert_contains "recovery=\"issue edit IM-001 --add-section Bogus --at-end\"" \
+    "$STDERR" "missing named section names the --add-section recovery"
+
+# IM-278: an issue lacking ## Implementation Notes (e.g. created with
+# --from-file) gets the section created, exactly as a transition does.
+make_bare_issue() {
+    cat > "$1" <<EOF
+---
+id: $2
+title: "Bare body"
+type: bug
+status: open
+priority: low
+created: 2026-05-12
+updated: 2026-05-12
+branch: ""
+tags: []
+changelog:
+---
+
+## Only Section
+
+body text
+EOF
+}
+make_bare_issue "$LEGACY/.issues/IM-050.md" "IM-050"
+RC=0
+(
+    cd "$LEGACY"
+    "$ISSUE_NOTE" IM-050 "self-healed note" --no-reindex 2>/dev/null
+) || RC=$?
+# COVERS: cli.note-creates-notes-section
+assert_eq "0" "$RC" "note on an issue lacking Implementation Notes exits 0"
+TAIL=$(tail -3 "$LEGACY/.issues/IM-050.md")
+assert_eq "## Implementation Notes
+
+$TODAY: self-healed note" "$TAIL" \
+    "section created at end of body with the note under it"
+assert_file_contains "body text" "$LEGACY/.issues/IM-050.md" \
+    "existing section preserved"
+# Agreement with transition: the same bare body, transitioned, carries the
+# section at the same place with the same heading shape.
+make_bare_issue "$LEGACY/.issues/IM-051.md" "IM-051"
+(
+    cd "$LEGACY"
+    "$ISSUE_MGMT_BIN/issue" start IM-051 --no-reindex >/dev/null 2>&1
+)
+# COVERS: cli.note-creates-notes-section
+assert_eq "$(sed -n '/^## Only Section/,/^## Implementation Notes/p' "$LEGACY/.issues/IM-050.md")" \
+    "$(sed -n '/^## Only Section/,/^## Implementation Notes/p' "$LEGACY/.issues/IM-051.md")" \
+    "note and transition create the section identically"
+RC=0
+(
+    cd "$LEGACY"
+    "$ISSUE_NOTE" IM-050 "second note" --no-reindex 2>/dev/null
+) || RC=$?
+assert_eq "1" "$(grep -c '^## Implementation Notes' "$LEGACY/.issues/IM-050.md")" \
+    "a second note appends; the section is not duplicated"
 
 # Missing text positional
 RC=0

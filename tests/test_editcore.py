@@ -400,6 +400,64 @@ class TestInterpretSectionActions(unittest.TestCase):
                 ])
         self.assertIn("stdin already consumed", str(cm.exception))
 
+    # --- IM-316: --body-file, the file sibling of --body on --add-section
+
+    def test_add_section_body_file_reads_path_verbatim(self):
+        d = Path(tempfile.mkdtemp(prefix="im316-bodyfile-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        p = d / "body.md"
+        text = "It's \"quoted\" -- 'single' too.\n\n- bullet\n"
+        p.write_text(text)
+        actions, _ = self._interp(
+            [("--add-section", "Design"), ("--body-file", str(p))])
+        self.assertEqual(actions, [("add", "Design", text, {})])
+
+    def test_add_section_body_file_dash_reads_stdin(self):
+        fake_stdin = mock.MagicMock()
+        fake_stdin.buffer.read.return_value = b"from stdin\n"
+        with mock.patch.object(editcore.sys, "stdin", fake_stdin):
+            actions, _ = self._interp(
+                [("--add-section", "Design"), ("--body-file", "-"),
+                 ("--after", "Summary")])
+        self.assertEqual(
+            actions, [("add", "Design", "from stdin\n", {"after": "Summary"})])
+
+    def test_body_file_without_add_section_raises(self):
+        with self.assertRaises(ValueError) as cm:
+            self._interp([("--section", "A"), ("--body-file", "x")])
+        self.assertIn("requires a preceding --add-section", str(cm.exception))
+
+    def test_body_and_body_file_on_one_anchor_raises(self):
+        with self.assertRaises(ValueError) as cm:
+            self._interp([("--add-section", "N"), ("--body", "x"),
+                          ("--body-file", "/no/such")])
+        self.assertIn("already has --body", str(cm.exception))
+
+    def test_body_file_missing_raises_operand_input_error(self):
+        with self.assertRaises(editcore.OperandInputError):
+            self._interp([("--add-section", "N"), ("--body-file", "/no/such")])
+
+    def test_body_file_stdin_shared_with_section_file_ops_raises(self):
+        fake_stdin = mock.MagicMock()
+        fake_stdin.buffer.read.return_value = b"data"
+        with mock.patch.object(editcore.sys, "stdin", fake_stdin):
+            with self.assertRaises(ValueError) as cm:
+                self._interp([
+                    ("--section", "A"), ("--replace-file", "-"),
+                    ("--add-section", "B"), ("--body-file", "-"),
+                ])
+        self.assertIn("stdin already consumed by --replace-file",
+                      str(cm.exception))
+
+    def test_body_file_escaping_header_refused(self):
+        d = Path(tempfile.mkdtemp(prefix="im316-bodyfile-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        p = d / "body.md"
+        p.write_text("intro\n## Escaped\n")
+        with self.assertRaises(ValueError) as cm:
+            self._interp([("--add-section", "N"), ("--body-file", str(p))])
+        self.assertIn("escape the level-2 section", str(cm.exception))
+
     def test_body_file_after_body_op_raises(self):
         d = Path(tempfile.mkdtemp(prefix="im-opfile2-"))
         try:

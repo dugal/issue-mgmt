@@ -30,6 +30,9 @@ Optional flags forwarded to `issue create`:
 
 - `--store <root>` -- override store root (otherwise resolved via `ISSUE_STORE_ROOT` or the `.migrated-to-store` sentinel).
 - `--repo <name>` -- override the cwd-derived git toplevel basename for registry lookup.
+- `--set-section NAME=TEXT` (repeatable) -- set `## NAME`'s body to TEXT, or append the section if the template lacks it. Template sections not named stay in place.
+- `--set-section-file NAME=PATH` (repeatable) -- the same, reading the body from PATH (`-` = stdin, at most once per call). Prefer this for multi-line prose with quotes, apostrophes, backticks, or `$` -- write it to a file (or pipe it) instead of quoting it on the command line. Seeds from both flags apply in argv order.
+- `--from-file PATH` (`-` = stdin) -- use PATH verbatim as the WHOLE body. It replaces the template body entirely: no template section (e.g. `## Implementation Notes`) is present unless PATH contains it. Mutually exclusive with `--set-section` / `--set-section-file`; to keep the template sections, seed sections individually instead.
 
 ## How it works
 
@@ -47,7 +50,8 @@ Contiguous 3-7 loser-side exit-code contract. Per-skill handling -- "Retry once"
 
 - `0` -- success; print the created ID to the user.
 - `1` -- precondition failed (store not configured, repo not registered, missing template).
-- `2` -- argument or usage error (invalid type, invalid priority, missing positional, or a `--set-section` TEXT that would fragment the new issue: an unfenced `#`/`## ` header line, or a code fence it opens and never closes; `--from-file` stays verbatim and unguarded).
+- `1` (also) -- a `--set-section-file` PATH that is missing, unreadable, or not valid UTF-8 (`reason=unreadable-file`).
+- `2` -- argument or usage error (invalid type, invalid priority, missing positional, `--set-section[-file]` combined with `--from-file`, stdin (`-`) named by more than one `--set-section-file`, or a `--set-section` / `--set-section-file` body that would fragment the new issue: an unfenced `#`/`## ` header line, or a code fence it opens and never closes; `--from-file` stays verbatim and unguarded).
 - `3` -- `concurrent-edit` on the create, registry, INDEX, or store-commit lock. **Retry once** with fresh state; if it fails again, surface the structured error verbatim and stop. Do not retry indefinitely.
 
 ## Structured stderr
@@ -62,9 +66,17 @@ Always pass `--json` on the wrapped call. On a contract error stderr carries a s
 /issue-create-dev "Investigate INDEX.md drift under concurrent writes" spike low
 ```
 
+Seeding a long, quote-bearing body without shell quoting (template sections kept):
+
+```bash
+issue create "Validator misses lowercase prefix" bug high --json \
+    --set-section-file Summary=/tmp/summary.md \
+    --set-section-file "Acceptance Criteria=-" < /tmp/criteria.md
+```
+
 ## Notes
 
 - Invocation is non-interactive: positional args are required so this skill can run unattended.
-- The skill does not edit the new issue's body beyond what the template provides. To add body content, follow with `/issue-edit-dev <id> --section "Implementation Notes" --append "..."`, or seed at create time via `issue create --set-section NAME=TEXT` / `--from-file PATH`.
+- The skill does not edit the new issue's body beyond what the template provides. To add body content, follow with `/issue-edit-dev <id> --section "Implementation Notes" --append "..."`, or seed at create time via `issue create --set-section NAME=TEXT` / `--set-section-file NAME=PATH` (template sections kept) or `--from-file PATH` (whole body; template sections dropped).
 - Issue numbering is monotonic within the prefix; the CLI handles concurrent `issue create` invocations safely via a per-prefix create lock.
 - Creating an issue does not claim it. Pick it up with `/issue-start-dev <id>` when work begins.

@@ -64,7 +64,14 @@ SURFACE_STRUCTURED_ERRORS = "converted"
 #
 # `filtered_out` carries no field selection of its own: it is explanatory
 # output with a fixed two-key shape (id, reason), not a result set.
-VALID_JSON_FIELDS = ("id", "store", "title", "prefix")
+#
+# `priority`, `type`, and `created` are the ranking keys the documented
+# order uses, carried so a caller can choose among ready work in one call
+# (IM-319). `priority` / `type` share the `issue list` row's names and
+# value space (the raw frontmatter value, "" when absent); `created` is the
+# raw frontmatter date, "" when absent.
+VALID_JSON_FIELDS = ("id", "store", "title", "prefix",
+                     "priority", "type", "created")
 
 # Aliased to the single shared grammar in lib/idresolve.py.
 _ID_RE = idresolve.ID_RE
@@ -93,6 +100,7 @@ Examples:
   issue ready --json
   issue ready --prefix ABC
   issue ready --prefix ABC,XYZ --actor claude-code-w5 --json id,title
+  issue ready --prefix ABC --json id,title,priority,type,created
   issue ready --prefix ABC --filtered all    # and why the rest are not
 """
 _EPILOG += common.CAPABILITY_EPILOG
@@ -192,6 +200,7 @@ def sweep_store(be):
             "id": stem,
             "status": frontmatter.get_field(fm_lines, "status"),
             "priority": frontmatter.get_field(fm_lines, "priority"),
+            "type": frontmatter.get_field(fm_lines, "type") or "",
             "created": frontmatter.get_field(fm_lines, "created") or "",
             "title": frontmatter.get_field(fm_lines, "title") or "",
             "prefix": id_prefix(stem),
@@ -264,6 +273,9 @@ def compute_ready(records, prefixes, actor, store=None):
         ready.append({
             "id": rec["id"], "store": store, "title": rec["title"],
             "prefix": rec["prefix"],
+            "priority": rec["priority"] or "",
+            "type": rec["type"],
+            "created": rec["created"],
         })
     return ready, filtered
 

@@ -47,7 +47,10 @@ SURFACE_RECORD_FIELDS = ("date", "note")
 
 _DESCRIPTION = """\
 Append `<date>: <text>` to a level-2 section (default ## Implementation
-Notes). --section is repeatable: the same line is appended to each named
+Notes). ## Implementation Notes is created at the end of the body when
+absent, as every transition does; any other --section must already exist
+(the error names the `issue edit --add-section` recovery). --section is
+repeatable: the same line is appended to each named
 section as one atomic edit. A single positional `-` reads the note text from
 stdin. Convenience wrapper over `issue edit --section NAME --append`;
 inherits its per-issue lock, atomic write, and commit."""
@@ -95,6 +98,12 @@ def register(subparsers):
     return p
 
 
+
+
+def _shell_quote(text):
+    """Quote a section name for the copy-pasteable recovery command."""
+    import shlex
+    return shlex.quote(text)
 
 
 def _store_commit_error(e):
@@ -201,8 +210,16 @@ def run(args) -> int:
             prog=PROG, json_mode=args.json_mode)
         return 1
 
-    section_actions = [("edit", name, "append", payload)
-                       for name in sections]
+    # IM-278: `## Implementation Notes` is the audit section every
+    # transition creates when absent (frontmatter.append_or_create_section),
+    # so note self-heals it too and the two write paths agree. Any other
+    # named section must already exist: creating it silently would turn a
+    # typo into a new section, so that miss fails naming the recovery.
+    section_actions = [
+        ("ensure-append", name, payload) if name == _note.DEFAULT_SECTION
+        else ("edit", name, "append", payload)
+        for name in sections
+    ]
 
     try:
         summary = _EI.apply_edits(
@@ -232,7 +249,16 @@ def run(args) -> int:
     except ValueError as e:
         msg = str(e)
         if "not found" in msg:
-            err = errors.NotFoundError(msg, id=canonical_id)
+            missing = next((n for n in sections
+                            if repr(n) in msg), None)
+            fields = {"id": canonical_id}
+            if missing is not None:
+                fields["section"] = missing
+                fields["recovery"] = (
+                    f"issue edit {canonical_id} --add-section "
+                    f"{_shell_quote(missing)} --at-end"
+                )
+            err = errors.NotFoundError(msg, **fields)
         else:
             err = errors.PreconditionError(msg, reason="edit-failed",
                                            id=canonical_id)

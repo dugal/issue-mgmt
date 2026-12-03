@@ -112,6 +112,7 @@ advisory_empty "dep add" dep add ZZ-002 blocks:ZZ-001
 advisory_empty "dep list" dep list ZZ-002
 advisory_empty "show" show ZZ-001
 advisory_empty "show --section" show ZZ-001 --section Summary
+advisory_empty "create --set-section" create "third probe" bug low --repo proj --set-section "Summary=Pitch."
 advisory_empty "ready" ready
 advisory_empty "start" start ZZ-001 --claim actor-a
 advisory_empty "transition --renew" transition ZZ-001 --renew

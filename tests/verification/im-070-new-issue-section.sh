@@ -370,6 +370,70 @@ else
     fail "Test 17: rc=$rc17 file=$ID17"
 fi
 
+# --- Test 18: IM-316 --set-section-file NAME=PATH, hostile content ----
+FIXTURE18="$WORKDIR/fixture18.md"
+cat > "$FIXTURE18" <<'EOF18'
+It's the agent's "best" guess -- don't trust it.
+
+- a 'single' and a `tick`, plus $(date) and ${HOME}
+EOF18
+set +e
+"$NEW_ISSUE" --set-section-file "Summary=$FIXTURE18" \
+    "Section from file" feature low >/dev/null 2>&1
+rc18=$?
+set -e
+ID18=$(ls "$STORE/PA"/PA-*.md | sort | tail -1)
+# COVERS: cli.create-seeded-body
+if [[ "$rc18" -eq 0 ]] \
+   && grep -qF "It's the agent's \"best\" guess -- don't trust it." "$ID18" \
+   && grep -qF '$(date) and ${HOME}' "$ID18" \
+   && grep -qE '^## Implementation Notes$' "$ID18"; then
+    pass "Test 18: --set-section-file PATH seeds verbatim, template sections kept"
+else
+    fail "Test 18: rc=$rc18 file=$ID18"
+fi
+
+# --- Test 19: --set-section-file NAME=- reads stdin -----------------------
+set +e
+printf 'Body from stdin.\n' | "$NEW_ISSUE" --set-section-file "Design=-" \
+    "Section from stdin" feature low >/dev/null 2>&1
+rc19=$?
+set -e
+ID19=$(ls "$STORE/PA"/PA-*.md | sort | tail -1)
+# COVERS: cli.create-seeded-body
+if [[ "$rc19" -eq 0 ]] && grep -qE '^## Design$' "$ID19" \
+   && grep -qF "Body from stdin." "$ID19"; then
+    pass "Test 19: --set-section-file NAME=- reads stdin"
+else
+    fail "Test 19: rc=$rc19 file=$ID19"
+fi
+
+# --- Test 20: stdin named twice -> exit 2 ---------------------------------
+set +e
+out20=$(printf 'x\n' | "$NEW_ISSUE" --set-section-file "Summary=-" \
+    --set-section-file "Design=-" "Twice" feature low 2>&1)
+rc20=$?
+set -e
+# COVERS: cli.create-seeded-body
+if [[ "$rc20" -eq 2 ]] && echo "$out20" | grep -qF "stdin already consumed"; then
+    pass "Test 20: two --set-section-file NAME=- exits 2"
+else
+    fail "Test 20: rc=$rc20 out=$out20"
+fi
+
+# --- Test 21: --set-section-file + --from-file -> exit 2 ------------------
+set +e
+out21=$("$NEW_ISSUE" --set-section-file "Summary=$FIXTURE18" \
+    --from-file "$FIXTURE" "Both file flags" feature low 2>&1)
+rc21=$?
+set -e
+# COVERS: cli.create-seeded-body
+if [[ "$rc21" -eq 2 ]] && echo "$out21" | grep -qi "mutually exclusive"; then
+    pass "Test 21: --set-section-file + --from-file exits 2"
+else
+    fail "Test 21: rc=$rc21 out=$out21"
+fi
+
 # --- Summary ---------------------------------------------------------
 echo
 if [[ "$fail_count" -gt 0 ]]; then

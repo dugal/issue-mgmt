@@ -286,12 +286,12 @@ is lock-free.
 
 | Verb | Purpose |
 |---|---|
-| `issue create` | Create an issue (non-interactive, or interactive from a terminal -- a bare invocation on non-TTY stdin exits 2 naming the non-interactive form); seeds body via `--set-section`/`--from-file` |
+| `issue create` | Create an issue (non-interactive, or interactive from a terminal -- a bare invocation on non-TTY stdin exits 2 naming the non-interactive form); seeds sections via `--set-section NAME=TEXT` or `--set-section-file NAME=PATH` (`-` = stdin), or the whole body via `--from-file` (replaces the template, so its sections are absent unless the file carries them) |
 | `issue show` | Read an issue end-to-end, or only frontmatter / named sections; multi-id batch |
 | `issue transition` | Drive the state machine; convenience verbs `start` / `complete` / `cancel` / `block` / `unblock`; lease flags `--claim` / `--renew` / `--release` |
-| `issue ready` | Readiness computed from frontmatter; `--actor` hides others' leases; `--limit` caps the ready list without silent truncation; `--filtered all` explains what is not claimable |
-| `issue edit` | Frontmatter and section edits; multi-section atomic; whole-body `--replace-body-file`; refuses guarded fields |
-| `issue note` | Append a date-stamped line to `## Implementation Notes` (or any section) |
+| `issue ready` | Readiness computed from frontmatter; rows carry `priority` / `type` / `created` so work can be ranked in one call; `--actor` hides others' leases; `--limit` caps the ready list without silent truncation; `--filtered all` explains what is not claimable |
+| `issue edit` | Frontmatter and section edits; multi-section atomic; section bodies inline or from a file (`--replace-file`, `--add-section NAME --body-file PATH`); whole-body `--replace-body-file`; refuses guarded fields |
+| `issue note` | Append a date-stamped line to `## Implementation Notes` (created if absent) or any existing section |
 | `issue dep` | Author `depends_on` edges (`add` / `remove` / `list`) |
 | `issue search` | Title + body text search; OR-within / AND-across frontmatter filters |
 | `issue list` | Filter-only enumeration (prefix / status / type; each filter takes a comma list or repeats, and mixing them unions) |

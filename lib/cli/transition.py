@@ -181,13 +181,7 @@ def register(subparsers):
 
 def append_note_line(body_text, note):
     """Append one line to ## Implementation Notes (create if absent)."""
-    if frontmatter.find_section(body_text, NOTES_SECTION) is None:
-        if body_text and not body_text.endswith("\n"):
-            body_text += "\n"
-        if body_text and not body_text.endswith("\n\n"):
-            body_text += "\n"
-        body_text += f"## {NOTES_SECTION}\n"
-    return frontmatter.edit_section(body_text, NOTES_SECTION, "append", note)
+    return frontmatter.append_or_create_section(body_text, NOTES_SECTION, note)
 
 
 def append_transition_note(body_text, today, old_state, new_state, reason):

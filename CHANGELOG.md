@@ -2,6 +2,50 @@
 
 ## [Unreleased]
 
+## [v3.9.0] - 2026-12-03
+
+### Added
+- `issue ready --json` rows now carry `priority`, `type`, and `created` --
+  the keys the documented ready order ranks by -- so an agent can choose
+  among ready work in one call. `priority` and `type` use the same names
+  and values as the `issue list` row; a field absent from the issue's
+  frontmatter renders as `""`. `--json` field selection accepts all three
+  (e.g. `issue ready --json id,title,priority,type`, which previously
+  exited 2 `bad-json-field`). Additive: existing keys and their order are
+  unchanged (IM-319)
+- `issue create --set-section-file NAME=PATH` (repeatable; `-` = stdin, at
+  most once per call) seeds a section's body from a file, the file sibling
+  of `--set-section NAME=TEXT` -- so multi-line, quote- and
+  apostrophe-bearing prose can be filed in one `issue create` call without
+  shell quoting and without dropping the template's sections. Seeds from
+  both flags apply in argv order, share the escaping-header guard, and
+  need the `body.sections` capability; `--set-section-file` is mutually
+  exclusive with `--from-file`. `issue edit --add-section NAME
+  --body-file PATH` does the same for a section added after creation.
+  `issue create --help` and the `/issue-create` skill now state that
+  `--from-file` replaces the whole body, so no template section is present
+  unless the file carries it (IM-316)
+
+### Fixed
+- `issue note` no longer fails with `section not found` on an issue whose
+  body lacks `## Implementation Notes` (e.g. one created with
+  `issue create --from-file`): it creates the section at the end of the
+  body and appends the note, the same way every transition writes its
+  audit line. A note aimed at any other missing `--section` still exits 1,
+  and the error now carries
+  `recovery="issue edit <id> --add-section <NAME> --at-end"`. Under
+  `--json`, the notes-section entry in `changes.section_actions` gains
+  `created: true|false` (IM-278)
+- `issue create --set-section` now declares the `body.sections` capability
+  it relies on: on a backend that declares `body.sections` unsupported it
+  refuses before any write (exit 1, `reason=capability-unsupported
+  capability=body.sections`) instead of running Markdown section logic
+  against a body format it does not understand. Plain create and
+  `--from-file` still need no named capability. `issue create --json` now
+  carries the `advisory` key beside `store`, like every other verb able to
+  need a named capability (`[]` on the local store). No change on the local
+  store, which enforces every capability (IM-317)
+
 ## [v3.8.0] - 2026-12-02
 
 ### Added

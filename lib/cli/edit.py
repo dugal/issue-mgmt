@@ -74,8 +74,10 @@ lock."""
 
 _EPILOG = """\
 Structural section ops:
-  --add-section NAME [--body TEXT] [--at-end|--after NAME|--before NAME
-                                  |--to-position N]
+  --add-section NAME [--body TEXT | --body-file PATH]
+                     [--at-end|--after NAME|--before NAME|--to-position N]
+    --body-file reads the new section's body from PATH ('-' = stdin), the
+    file sibling of --body as --replace-file is of --replace.
   --move-section NAME (--after NAME|--before NAME|--to-position N)
 
 Extended flags (retained, see the design doc / `issue edit` reference):
@@ -144,6 +146,9 @@ def register(subparsers):
     _ordered(p, "--prepend-file", metavar="PATH", dest="prepend_file")
     _ordered(p, "--replace-file", metavar="PATH", dest="replace_file")
     _ordered(p, "--body", metavar="TEXT")
+    # IM-316: the file sibling of --body, spelled by the same `-file` rule
+    # as --append-file / --prepend-file / --replace-file.
+    _ordered(p, "--body-file", metavar="PATH", dest="body_file")
     _ordered(p, "--at-end", nargs=0, dest="at_end")
     _ordered(p, "--after", metavar="NAME")
     _ordered(p, "--before", metavar="NAME")

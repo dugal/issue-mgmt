@@ -163,6 +163,18 @@ assert_contains '"reason": "blocked by IM-301 (open)"' "$OUT" \
 echo "== ready entry shape =="
 PREFIX_OF_301=$(echo "$OUT" | python3 -c "import json,sys; d=json.load(sys.stdin); print([r['prefix'] for r in d['ready'] if r['id']=='IM-301'][0])")
 assert_eq "IM" "$PREFIX_OF_301" "ready entries carry the prefix field"
+RANK_OF_301=$(echo "$OUT" | python3 -c "import json,sys; d=json.load(sys.stdin); r=[r for r in d['ready'] if r['id']=='IM-301'][0]; print(r['priority'], r['type'], r['created'])")
+# COVERS: workflow.readiness-filter
+assert_eq "medium chore 2026-07-01" "$RANK_OF_301" \
+    "ready entries carry the ranking keys (priority, type, created)"
+SEL=$(run_ready --prefix IM --json id,title,priority,type 2>/dev/null)
+RC=$?
+# COVERS: output.json-field-selection
+assert_eq 0 "$RC" "--json selection accepts the ranking fields"
+SEL_KEYS=$(echo "$SEL" | python3 -c "import json,sys; d=json.load(sys.stdin); print(','.join(d['ready'][0].keys()))")
+# COVERS: output.json-field-selection
+assert_eq "id,title,priority,type" "$SEL_KEYS" \
+    "--json id,title,priority,type projects each ready row to those keys"
 
 echo "== no --prefix: other-prefix candidates included, closed excluded =="
 OUT=$(run_ready_json)

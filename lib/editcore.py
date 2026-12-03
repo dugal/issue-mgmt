@@ -57,7 +57,8 @@ class OperandInputError(Exception):
 
     Maps to CLI exit 1 (precondition failed). Used for --append-file
     / --prepend-file / --replace-file (missing path, unreadable file,
-    not valid utf-8) including the PATH=='-' stdin variant.
+    not valid utf-8) including the PATH=='-' stdin variant, and for
+    --body-file on --add-section (IM-316).
     """
 
 
@@ -284,13 +285,27 @@ def interpret_section_actions(ordered_flags):
             anchor["text"] = _read_op_file(value)
             continue
 
-        if flag == "--body":
+        if flag in ("--body", "--body-file"):
             _require_anchor_for(flag, "add")
             if "body" in anchor:
                 raise ValueError(
-                    f"--add-section {anchor['name']!r} already has --body"
+                    f"--add-section {anchor['name']!r} already has --body "
+                    "(specify at most one of --body TEXT / --body-file PATH)"
                 )
-            anchor["body"] = value
+            if flag == "--body-file":
+                # IM-316: the file sibling of --body; same stdin-once rule
+                # and the same read-before-any-lock as the --*-file body ops.
+                if value == "-":
+                    if stdin_consumed_by is not None:
+                        raise ValueError(
+                            f"{flag} -: stdin already consumed by "
+                            f"{stdin_consumed_by} (PATH=='-' may appear "
+                            "in at most one --*-file flag per invocation)"
+                        )
+                    stdin_consumed_by = flag
+                anchor["body"] = _read_op_file(value)
+            else:
+                anchor["body"] = value
             continue
 
         if flag in _POSITION_FLAGS:
@@ -523,6 +538,7 @@ def _apply_one_section_action(body_text, action):
 
     Action shapes:
       ("edit", name, op, text)
+      ("ensure-append", name, text)         # append; create section if absent
       ("add", name, body, position_kwargs)   # position_kwargs may be {}
       ("rename", old, new)
       ("remove", name)
@@ -532,6 +548,9 @@ def _apply_one_section_action(body_text, action):
     if kind == "edit":
         _, name, op, text = action
         return frontmatter.edit_section(body_text, name, op, text)
+    if kind == "ensure-append":
+        _, name, text = action
+        return frontmatter.append_or_create_section(body_text, name, text)
     if kind == "add":
         _, name, body, position = action
         return frontmatter.add_section(body_text, name, body, **position)
@@ -553,6 +572,9 @@ def _summarize_section_action(action):
     if kind == "edit":
         _, name, op, _text = action
         return {"kind": "edit", "section": name, "op": op}
+    if kind == "ensure-append":
+        _, name, _text = action
+        return {"kind": "edit", "section": name, "op": "append"}
     if kind == "add":
         _, name, _body, position = action
         return {"kind": "add", "section": name, "position": position or {"at_end": True}}
@@ -742,10 +764,15 @@ def edit_transform(
             )
 
         for action in section_actions:
+            created = (action[0] == "ensure-append" and
+                       frontmatter.find_section(body_text, action[1]) is None)
             body_text = _apply_one_section_action(body_text, action)
-            summary["section_actions"].append(
-                _summarize_section_action(action)
-            )
+            entry = _summarize_section_action(action)
+            if action[0] == "ensure-append":
+                # IM-278: say whether the section had to be created, so a
+                # caller can tell a self-healed append from a plain one.
+                entry["created"] = created
+            summary["section_actions"].append(entry)
 
         if (summary["field_changes"] or summary["section_actions"]
                 or summary["dep_actions"] or summary["body_actions"]):

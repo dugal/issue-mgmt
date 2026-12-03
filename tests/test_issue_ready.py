@@ -133,14 +133,54 @@ class TestBasics(IssueReadyBase):
         self.assertEqual(self.ready_ids(payload), ["IM-001", "IM-002"])
         self.assertEqual(payload["filtered_out"], [])
 
-    def test_ready_entry_shape_id_store_title_prefix(self):
-        self.write_issue("IM-001", title="TTL lease primitive")
+    def test_ready_entry_shape(self):
+        self.write_issue("IM-001", title="TTL lease primitive",
+                         priority="high", created="2026-07-02")
         payload = self.run_json()
         self.assertEqual(payload["ready"], [{
             "id": "IM-001",
             "store": str(self.store),
             "title": "TTL lease primitive",
             "prefix": "IM",
+            "priority": "high",
+            "type": "chore",
+            "created": "2026-07-02",
+        }])
+
+    def test_ranking_fields_match_list_row_values(self):
+        # The ranking keys carry the same names and value space as the
+        # `issue list` row, so a caller can rank ready work in one call.
+        self.write_issue("IM-001", priority="low", created="2026-07-03")
+        payload = self.run_json()
+        env = dict(os.environ, ISSUE_STORE_ROOT=str(self.store))
+        r = subprocess.run(
+            [sys.executable, str(ISSUE_CLI), "list", "--prefix", "IM",
+             "--json", "id,priority,type"],
+            capture_output=True, text=True, env=env, cwd=str(self.tmp),
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        list_row = json.loads(r.stdout)[0]
+        ready_row = payload["ready"][0]
+        for key in ("priority", "type"):
+            self.assertEqual(ready_row[key], list_row[key], key)
+
+    def test_missing_priority_type_created_render_empty_string(self):
+        pdir = self.store / "IM"
+        pdir.mkdir()
+        (pdir / "IM-001.md").write_text(
+            "---\nid: IM-001\ntitle: \"Bare\"\nstatus: open\n---\n",
+            encoding="utf-8",
+        )
+        row = self.run_json()["ready"][0]
+        self.assertEqual(
+            (row["priority"], row["type"], row["created"]), ("", "", ""))
+
+    def test_json_field_selection_accepts_ranking_fields(self):
+        self.write_issue("IM-001", priority="high", created="2026-07-02")
+        payload = self.run_json("--json", "id,title,priority,type,created")
+        self.assertEqual(payload["ready"], [{
+            "id": "IM-001", "title": "Issue IM-001", "priority": "high",
+            "type": "chore", "created": "2026-07-02",
         }])
 
     def test_non_open_statuses_are_not_candidates(self):

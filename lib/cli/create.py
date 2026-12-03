@@ -17,8 +17,10 @@ sibling-subprocess failure class on this surface.
 Exit codes match the flat binary: 0 success; 1 precondition (unregistered
 repo, prefix mismatch, non-git store mode without ``--repo``, unreadable
 ``--from-file``, missing template, invalid type/priority, wrong positional
-count); 2 argument/usage (``--set-section``/``--from-file`` mutual
-exclusion, malformed ``--set-section``, and -- since IM-248 -- the
+count, unreadable ``--set-section-file``); 2 argument/usage
+(``--set-section[-file]``/``--from-file`` mutual exclusion, malformed
+seed operand, stdin named by more than one ``--set-section-file``,
+and -- since IM-248 -- the
 zero-positional form
 with a non-TTY stdin, which used to exit 1 through an unhandled
 ``EOFError`` traceback out of the prompt). The store-commit-lock path
@@ -41,6 +43,7 @@ import os
 import sys
 
 import backend  # noqa: E402  (lib/ is on sys.path via the entrypoint)
+import editcore as _ei  # noqa: E402  -- shared ordered-flag action + reader
 import frontmatter as _fm  # noqa: E402
 import repo as _repo  # noqa: E402
 
@@ -92,16 +95,28 @@ Body seeding:
                         (repeatable) set ## NAME's body to TEXT, or append a
                         new ## NAME section if absent. Same fused-pair shape
                         as `issue edit --set FIELD=VALUE`, one plane over.
-  --from-file PATH      use PATH verbatim as the issue body ('-' = stdin);
-                        mutually exclusive with --set-section.
+  --set-section-file NAME=PATH
+                        (repeatable) the same, reading the body from PATH
+                        ('-' = stdin, at most once) -- the file sibling of
+                        --set-section, as --replace-file is of --replace on
+                        `issue edit`. Seeds apply in argv order across both
+                        flags; template sections not named keep their place.
+  --from-file PATH      use PATH verbatim as the WHOLE issue body ('-' =
+                        stdin). It replaces the template body entirely, so
+                        no template section (e.g. ## Implementation Notes)
+                        is present unless PATH contains it. Mutually
+                        exclusive with --set-section / --set-section-file.
 
 Examples:
   issue create "Fix embedding bug" bug high
   issue create --repo issue-mgmt "Add CLI" feature medium
   issue create "Spike: design X" spike medium --set-section "Summary=Pitch."
+  issue create "Bug: X" bug high --set-section-file Summary=summary.md \\
+      --set-section-file "Acceptance Criteria=-" < criteria.md
   cat draft.md | issue create "Decision: ADR-001" decision low --from-file -
   issue create "Json out" feature low --json
 """
+_EPILOG += common.CAPABILITY_EPILOG
 
 
 def register(subparsers):
@@ -130,21 +145,36 @@ def register(subparsers):
     # `surface.one-meaning-per-flag` forbids. The grammar is unchanged -- a
     # repeatable fused pair, the shape `issue edit --set FIELD=VALUE` already
     # carries on the frontmatter plane.
+    #
+    # IM-316: `--set-section-file NAME=PATH` is its file sibling, spelled by
+    # the rule `edit` already carries (`--replace` / `--replace-file`): the
+    # `-file` suffix means "the same operation, operand read from PATH
+    # ('-' = stdin)". Both record into one argv-ordered list (the shared
+    # `_OrderedFlagAction`) so seeds interleave in the order given.
     p.add_argument(
         "--set-section",
-        action="append",
+        action=_ei._OrderedFlagAction,
         default=[],
         metavar="NAME=TEXT",
         dest="set_sections",
         help="Repeatable. Set a body section's content at creation time.",
     )
     p.add_argument(
+        "--set-section-file",
+        action=_ei._OrderedFlagAction,
+        default=[],
+        metavar="NAME=PATH",
+        dest="set_section_files",
+        help="Repeatable. Set a body section's content at creation time "
+             "from PATH ('-' = stdin).",
+    )
+    p.add_argument(
         "--from-file",
         default="",
         metavar="PATH",
         dest="from_file",
-        help="Use PATH ('-' = stdin) verbatim as the body "
-             "(excludes --set-section).",
+        help="Use PATH ('-' = stdin) verbatim as the WHOLE body; template "
+             "sections are not added (excludes --set-section[-file]).",
     )
     common.add_json_flag(p)
     common.add_store_flag(p)
@@ -241,45 +271,50 @@ def _stdin_is_tty() -> bool:
 def run(args) -> int:
     # --- argument shape / body-input validation (new-issue.sh order) ---
     import errors as _errors
-    section_pairs = []
-    for spec in args.set_sections:
+    # IM-316: both seed flags record into one argv-ordered list; each entry
+    # is (flag, NAME, operand). Pure argv checks here -- no I/O until the
+    # non-TTY refusal below has run.
+    seeds = []
+    stdin_seed_by = None
+    for flag, spec in getattr(args, "ordered_section_flags", None) or []:
+        operand = "TEXT" if flag == "--set-section" else "PATH"
         if "=" not in spec:
             common.emit_error(
                 _errors.UsageError(
-                    f"--set-section requires NAME=TEXT format (got '{spec}')",
-                    reason="bad-operand", flag="--set-section"),
+                    f"{flag} requires NAME={operand} format (got '{spec}')",
+                    reason="bad-operand", flag=flag),
                 prog=PROG, json_mode=args.json_mode)
             return 2
-        name, _, text = spec.partition("=")
+        name, _, value = spec.partition("=")
         if not name:
             common.emit_error(
                 _errors.UsageError(
-                    "--set-section NAME must be non-empty",
-                    reason="bad-operand", flag="--set-section"),
+                    f"{flag} NAME must be non-empty",
+                    reason="bad-operand", flag=flag),
                 prog=PROG, json_mode=args.json_mode)
             return 2
-        # IM-291: the IM-174 escaping-header guard, here at parse time --
-        # before any store is resolved or any directory created -- so a
-        # seeded `#`/`## ` line or unclosed fence cannot silently fragment
-        # the new issue. --from-file stays verbatim and unguarded: that
-        # flag's promise is that the caller owns the structure, exactly as
-        # `edit --replace-body-file` does.
-        try:
-            _fm.check_body_nests(text, "", f"--set-section {name!r}")
-        except ValueError as e:
-            common.emit_error(
-                _errors.UsageError(str(e), reason="escaping-header",
-                                   flag="--set-section"),
-                prog=PROG, json_mode=args.json_mode)
-            return 2
-        section_pairs.append((name, text))
+        if flag == "--set-section-file" and value == "-":
+            # The edit-side rule (cli.edit-error-contracts): stdin can be
+            # read once, so PATH=='-' may appear at most once.
+            if stdin_seed_by is not None:
+                common.emit_error(
+                    _errors.UsageError(
+                        f"{flag} {name}=-: stdin already consumed by "
+                        f"{stdin_seed_by} (PATH=='-' may appear in at most "
+                        "one --set-section-file per invocation)",
+                        reason="bad-operand", flag=flag),
+                    prog=PROG, json_mode=args.json_mode)
+                return 2
+            stdin_seed_by = f"{flag} {name}=-"
+        seeds.append((flag, name, value))
 
-    if section_pairs and args.from_file:
+    if seeds and args.from_file:
+        flags = sorted({f for f, _, _ in seeds})
         common.emit_error(
             _errors.UsageError(
-                "--set-section and --from-file are mutually exclusive",
+                f"{' / '.join(flags)} and --from-file are mutually exclusive",
                 reason="conflicting-flags",
-                flags="--set-section,--from-file"),
+                flags=",".join(flags + ["--from-file"])),
             prog=PROG, json_mode=args.json_mode)
         return 2
 
@@ -297,14 +332,44 @@ def run(args) -> int:
                 "stdin is not a TTY, so the interactive prompt for title, "
                 "type and priority cannot be answered -- pass them "
                 f"positionally instead ({PROG} TITLE TYPE PRIORITY), "
-                "seeding the body with --set-section NAME=TEXT or "
-                "--from-file PATH if wanted",
+                "seeding the body with --set-section NAME=TEXT, "
+                "--set-section-file NAME=PATH, or --from-file PATH if "
+                "wanted",
                 reason="non-interactive-stdin",
             ),
             prog=PROG,
             json_mode=args.json_mode,
         )
         return _errors.EXIT_USAGE
+
+    # IM-316: read file-sourced seeds (stdin included) now, then hold every
+    # seed to the IM-291 escaping-header guard -- before any store is
+    # resolved or any directory created. --from-file stays verbatim and
+    # unguarded: that flag's promise is that the caller owns the structure,
+    # exactly as `edit --replace-body-file` does.
+    section_pairs = []
+    for flag, name, value in seeds:
+        if flag == "--set-section-file":
+            try:
+                text = _ei._read_op_file(value)
+            except _ei.OperandInputError as e:
+                common.emit_error(
+                    _errors.PreconditionError(
+                        f"{flag} {name}: {e}", reason="unreadable-file",
+                        flag=flag, file=value),
+                    prog=PROG, json_mode=args.json_mode)
+                return 1
+        else:
+            text = value
+        try:
+            _fm.check_body_nests(text, "", f"{flag} {name!r}")
+        except ValueError as e:
+            common.emit_error(
+                _errors.UsageError(str(e), reason="escaping-header",
+                                   flag=flag),
+                prog=PROG, json_mode=args.json_mode)
+            return 2
+        section_pairs.append((name, text))
 
     # Stage stdin / from-file content up front so I/O errors fail fast.
     from_file_staged = ""
@@ -337,6 +402,15 @@ def run(args) -> int:
 def _run_inner(args, section_pairs, from_file_staged) -> int:
     import errors as _errors
     be = common.open_backend(args.store)
+    # IM-317: --set-section (and, IM-316, --set-section-file) addresses
+    # level-2 sections in the rendered body, the same section addressing
+    # `edit` section ops, `note`, and `show --section` need. Plain create
+    # and --from-file (verbatim body) are required core.
+    advisory, rc = common.require_capabilities(
+        be, ("body.sections",) if section_pairs else (),
+        prog=PROG, json_mode=args.json_mode)
+    if rc is not None:
+        return rc
     store_root = be.store_root
 
     if not be.legacy:
@@ -480,6 +554,7 @@ def _run_inner(args, section_pairs, from_file_staged) -> int:
         obj = {
             "id": issue_id,
             "store": be.store_label(),
+            "advisory": advisory,
             "prefix": prefix,
             "title": title,
             "type": type_,

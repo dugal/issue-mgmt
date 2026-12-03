@@ -67,8 +67,8 @@ Initial summary text.
 """
 
 
-class IssueNoteCallSiteTests(unittest.TestCase):
-    """Guard against IM-094-class regressions: apply_edits signature drift."""
+class _LegacyProjectFixture(unittest.TestCase):
+    """A legacy-mode project holding IM-001, isolated from the real store."""
 
     def setUp(self):
         self._cwd = os.getcwd()
@@ -88,6 +88,10 @@ class IssueNoteCallSiteTests(unittest.TestCase):
         import shutil
         shutil.rmtree(self._tmp, ignore_errors=True)
 
+
+class IssueNoteCallSiteTests(_LegacyProjectFixture):
+    """Guard against IM-094-class regressions: apply_edits signature drift."""
+
     def test_main_append_succeeds_without_signature_mismatch(self):
         rc = issue_cli.main(["note", "IM-001", "smoke note", "--no-reindex"])
         self.assertEqual(rc, 0)
@@ -97,6 +101,59 @@ class IssueNoteCallSiteTests(unittest.TestCase):
         self.assertIn(": smoke note", body)
         notes_block = body.split("## Implementation Notes", 1)[1].split("## Archived Plan Content", 1)[0]
         self.assertIn(": smoke note", notes_block)
+
+
+BARE = SAMPLE.split("## Summary", 1)[0] + "## Only Section\n\nbody text\n"
+
+
+class NoteSelfHealsNotesSectionTests(_LegacyProjectFixture):
+    """IM-278: note creates a missing Implementation Notes, as transition does."""
+
+    def setUp(self):
+        super().setUp()
+        self.issue.write_text(BARE)
+
+    def _run_json(self, *argv):
+        import contextlib
+        import io
+        import json
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            rc = issue_cli.main(["note", "IM-001", *argv,
+                                 "--no-reindex", "--json"])
+        return rc, (json.loads(out.getvalue()) if out.getvalue() else None)
+
+    def test_note_on_bare_body_creates_section_and_reports_created(self):
+        rc, doc = self._run_json("healed")
+        self.assertEqual(rc, 0)
+        self.assertEqual(doc["changes"]["section_actions"],
+                         [{"kind": "edit", "section": "Implementation Notes",
+                           "op": "append", "created": True}])
+        self.assertTrue(self.issue.read_text().rstrip("\n").endswith(
+            "## Implementation Notes\n\n" + doc["note"]))
+
+    def test_note_body_matches_transition_helper_byte_for_byte(self):
+        import frontmatter
+        _fm, before = frontmatter.parse_issue(BARE)
+        rc, doc = self._run_json("healed")
+        self.assertEqual(rc, 0)
+        _fm, after = frontmatter.parse_issue(self.issue.read_text())
+        self.assertEqual(after, frontmatter.append_or_create_section(
+            before, "Implementation Notes", doc["note"]))
+
+    def test_second_note_appends_without_duplicating_section(self):
+        self._run_json("first")
+        rc, doc = self._run_json("second")
+        self.assertEqual(rc, 0)
+        self.assertFalse(doc["changes"]["section_actions"][0]["created"])
+        self.assertEqual(
+            self.issue.read_text().count("## Implementation Notes"), 1)
+
+    def test_missing_named_section_is_not_created(self):
+        rc, _doc = self._run_json("x", "--section", "Design")
+        self.assertEqual(rc, 1)
+        self.assertNotIn("## Design", self.issue.read_text())
 
 
 if __name__ == "__main__":

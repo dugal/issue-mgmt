@@ -48,10 +48,13 @@ class LiveDocsTests(unittest.TestCase):
             "a prescribed invocation in the operational docs does not "
             "resolve against the surface manifest or the Makefile")
 
-    def test_scope_is_the_two_operational_docs(self):
+    def test_scope_is_the_operational_docs(self):
         # docs/releases.md and CHANGELOG.md are history by construction
-        # and must stay out of scope (IM-283 scope decision).
-        self.assertEqual(("docs/plan.md", "CLAUDE.md"),
+        # and must stay out of scope (IM-283 scope decision); the ceremony doc and
+        # rule file carry instructions IM-315 moved out of CLAUDE.md.
+        self.assertEqual(("docs/plan.md", "CLAUDE.md",
+                          "docs/release-ceremony.md",
+                          ".claude/rules/surface-governance.md"),
                          invocation_lint.DOC_PATHS)
 
 

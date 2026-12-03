@@ -10,8 +10,8 @@
   "generated_by": "scripts/cli-surface",
   "schema": 2,
   "totals": {
-    "flag_names": 62,
-    "flag_registrations": 229,
+    "flag_names": 64,
+    "flag_registrations": 231,
     "verbs": 29
   },
   "verbs": [
@@ -2132,7 +2132,7 @@
           "type": null
         },
         {
-          "action": "append",
+          "action": "OrderedFlagAction",
           "choices": null,
           "const": null,
           "default": [],
@@ -2144,6 +2144,25 @@
           "name": "--set-section",
           "names": [
             "--set-section"
+          ],
+          "nargs": null,
+          "source": "local",
+          "synonym_of": null,
+          "type": null
+        },
+        {
+          "action": "OrderedFlagAction",
+          "choices": null,
+          "const": null,
+          "default": [],
+          "default_suppressed": false,
+          "dest": "set_section_files",
+          "hidden": false,
+          "metavar": "NAME=PATH",
+          "mutex_group": null,
+          "name": "--set-section-file",
+          "names": [
+            "--set-section-file"
           ],
           "nargs": null,
           "source": "local",
@@ -2597,6 +2616,25 @@
           "name": "--body",
           "names": [
             "--body"
+          ],
+          "nargs": null,
+          "source": "local",
+          "synonym_of": null,
+          "type": null
+        },
+        {
+          "action": "OrderedFlagAction",
+          "choices": null,
+          "const": null,
+          "default": null,
+          "default_suppressed": false,
+          "dest": "body_file",
+          "hidden": false,
+          "metavar": "PATH",
+          "mutex_group": null,
+          "name": "--body-file",
+          "names": [
+            "--body-file"
           ],
           "nargs": null,
           "source": "local",

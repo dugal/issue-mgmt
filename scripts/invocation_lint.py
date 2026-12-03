@@ -20,7 +20,8 @@ against the committed ground truth:
 
 Scope, declared per the IM-283 acceptance criteria:
 
-  IN   docs/plan.md, CLAUDE.md -- the files a session acts on
+  IN   docs/plan.md, CLAUDE.md, and the release-ceremony doc and
+       surface-governance rule (IM-315) -- the files a session acts on
   OUT  docs/releases.md, CHANGELOG.md -- history by construction; checking
        them would fail every past release entry
 
@@ -67,8 +68,15 @@ MANIFEST_PATH = REPO_ROOT / "docs" / "cli-surface.json"
 MAKEFILE_PATH = REPO_ROOT / "Makefile"
 
 # The operational docs a session acts on. docs/releases.md and CHANGELOG.md
-# are excluded as history by construction (IM-283 scope decision).
-DOC_PATHS = ("docs/plan.md", "CLAUDE.md")
+# are excluded as history by construction (IM-283 scope decision). The
+# release-ceremony doc and the surface-governance rule hold instructions
+# moved out of CLAUDE.md by IM-315, so they stay linted where they now live.
+DOC_PATHS = (
+    "docs/plan.md",
+    "CLAUDE.md",
+    "docs/release-ceremony.md",
+    ".claude/rules/surface-governance.md",
+)
 
 DISPATCHER_FLAGS = {"--help", "-h", "--version"}
 

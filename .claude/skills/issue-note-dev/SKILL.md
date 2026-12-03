@@ -38,7 +38,7 @@ Internally delegates to the same per-issue lock + snapshot + atomic-write + comm
 ## Error semantics (exit codes)
 
 - `0` -- success.
-- `1` -- issue file not found, or target section not found.
+- `1` -- issue file not found, or a named `--section` other than `Implementation Notes` not found. `## Implementation Notes` itself is never a miss: when the body lacks it, the note creates it at the end of the body (as every transition does). For any other missing section the stderr payload carries `recovery="issue edit <id> --add-section <NAME> --at-end"` -- run it, then retry the note.
 - `2` -- argument / usage error: missing ID, missing text, invalid `--date`, empty stdin, or note text that would fragment the file -- an unfenced `#`/`## ` header line that would escape the target section (demote it: `## x` -> `### x`), or a code fence the note opens and never closes. A `## ` line inside a closed code fence nests fine and passes.
 - `3` -- `concurrent-edit`: lock timeout or hand-edit divergence detected. **Retry once with fresh state** (re-read the issue file, re-issue the note); on persistent failure, surface the error verbatim and stop.
 

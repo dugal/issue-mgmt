@@ -451,6 +451,46 @@ assert_file_not_contains "item A (sibling)" "$STORE/IM/IM-203.md" \
     "fresh replace-file correctly overwrites prior content"
 
 # ---------------------------------------------------------------------------
+# [13] IM-316: --add-section NAME --body-file PATH ('-' = stdin)
+# ---------------------------------------------------------------------------
+echo
+echo "[13] --add-section --body-file (path and stdin)"
+
+RC=0
+(
+    cd "$PROJ"
+    "$EDIT_ISSUE" IM-203 --add-section "Design" --body-file "$PAYLOAD"
+) >/dev/null 2>&1 || RC=$?
+# COVERS: cli.edit-body-file-input
+assert_eq "0" "$RC" "--add-section --body-file PATH -> exit 0"
+assert_file_contains "stamp-version's name" "$STORE/IM/IM-203.md" \
+    "--body-file content lands with apostrophe verbatim"
+assert_file_contains "## Design" "$STORE/IM/IM-203.md" \
+    "--body-file creates the named section"
+
+RC=0
+(
+    cd "$PROJ"
+    printf "It's \"stdin\" body.\n" | \
+        "$EDIT_ISSUE" IM-203 --add-section "From Stdin" --body-file -
+) >/dev/null 2>&1 || RC=$?
+# COVERS: cli.edit-body-file-input
+assert_eq "0" "$RC" "--add-section --body-file - -> exit 0"
+assert_file_contains "It's \"stdin\" body." "$STORE/IM/IM-203.md" \
+    "--body-file - reads stdin verbatim"
+
+RC=0
+OUT=$(
+    cd "$PROJ"
+    printf 'x\n' | "$EDIT_ISSUE" IM-203 --section Summary --replace-file - \
+        --add-section "Twice" --body-file - 2>&1
+) || RC=$?
+# COVERS: cli.edit-error-contracts
+assert_eq "2" "$RC" "stdin named by --replace-file and --body-file -> exit 2"
+assert_contains "stdin already consumed" "$OUT" \
+    "stdin-once diagnostic covers --body-file"
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo
