@@ -10,8 +10,8 @@
   "generated_by": "scripts/cli-surface",
   "schema": 2,
   "totals": {
-    "flag_names": 66,
-    "flag_registrations": 237,
+    "flag_names": 67,
+    "flag_registrations": 240,
     "verbs": 29
   },
   "verbs": [
@@ -3983,6 +3983,25 @@
           "const": null,
           "default": null,
           "default_suppressed": false,
+          "dest": "references",
+          "hidden": false,
+          "metavar": "[KIND:]ID[,...]",
+          "mutex_group": null,
+          "name": "--references",
+          "names": [
+            "--references"
+          ],
+          "nargs": null,
+          "source": "local",
+          "synonym_of": null,
+          "type": null
+        },
+        {
+          "action": "append",
+          "choices": null,
+          "const": null,
+          "default": null,
+          "default_suppressed": false,
           "dest": "status",
           "hidden": false,
           "metavar": "STATUS[,STATUS...]",
@@ -4429,6 +4448,25 @@
           "type": null
         },
         {
+          "action": "append",
+          "choices": null,
+          "const": null,
+          "default": null,
+          "default_suppressed": false,
+          "dest": "references",
+          "hidden": false,
+          "metavar": "[KIND:]ID[,...]",
+          "mutex_group": null,
+          "name": "--references",
+          "names": [
+            "--references"
+          ],
+          "nargs": null,
+          "source": "local",
+          "synonym_of": null,
+          "type": null
+        },
+        {
           "action": "store",
           "choices": null,
           "const": null,
@@ -4587,6 +4625,25 @@
           ],
           "nargs": null,
           "source": "common.add_prefix_scope_flag",
+          "synonym_of": null,
+          "type": null
+        },
+        {
+          "action": "append",
+          "choices": null,
+          "const": null,
+          "default": null,
+          "default_suppressed": false,
+          "dest": "references",
+          "hidden": false,
+          "metavar": "[KIND:]ID[,...]",
+          "mutex_group": null,
+          "name": "--references",
+          "names": [
+            "--references"
+          ],
+          "nargs": null,
+          "source": "local",
           "synonym_of": null,
           "type": null
         },

@@ -363,7 +363,10 @@ def run(args) -> int:
         else:
             text = value
         try:
-            _fm.check_body_nests(text, "", f"{flag} {name!r}")
+            _fm.check_body_nests(
+                text, "", f"{flag} {name!r}",
+                "give it its own section with --set-section-file "
+                "NAME=PATH (or --set-section NAME=TEXT)")
         except ValueError as e:
             common.emit_error(
                 _errors.UsageError(str(e), reason="escaping-header",

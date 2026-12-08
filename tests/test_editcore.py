@@ -457,6 +457,10 @@ class TestInterpretSectionActions(unittest.TestCase):
         with self.assertRaises(ValueError) as cm:
             self._interp([("--add-section", "N"), ("--body-file", str(p))])
         self.assertIn("escape the level-2 section", str(cm.exception))
+        # IM-344: edit's own sibling remedy, then the demote remedy.
+        msg = str(cm.exception)
+        self.assertIn("--add-section NAME --body-file PATH", msg)
+        self.assertLess(msg.index("--add-section NAME"), msg.index("demote"))
 
     def test_body_file_after_body_op_raises(self):
         d = Path(tempfile.mkdtemp(prefix="im-opfile2-"))

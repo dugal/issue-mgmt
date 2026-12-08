@@ -23,7 +23,7 @@ import storeresolve  # noqa: E402
 
 # Single source of the consolidated CLI version. `stamp-version` rewrites
 # this line at release time (directory-wide scan; see docs/releases.md).
-VERSION = "v3.11.0"
+VERSION = "v3.12.0"
 
 # <PREFIX>-NNN, prefix ^[A-Z][A-Z0-9]{1,7}$. Aliased to the single shared
 # grammar in lib/idresolve.py -- do not re-derive it here.
@@ -197,6 +197,83 @@ def resolve_parent_scope(raw, be, *, prog, json_mode=False):
     for parent in sorted(out):
         note_reversed_parent_edges(be, parent, prog=prog)
     return out, None
+
+
+def add_references_filter_flag(p: argparse.ArgumentParser) -> None:
+    """`--references [KIND:]ID[,[KIND:]ID...]`: inbound-edge filter (IM-354).
+
+    One spelling on every verb that filters an issue set (`ready`, `list`,
+    `search`). The operand reuses `issue dep`'s `KIND:TARGET` edge spelling.
+    """
+    add_value_set_flag(
+        p, "--references", dest="references", metavar="[KIND:]ID[,...]",
+        help="Repeatable/comma-separated. Restrict to issues carrying an "
+             "edge to one of these issues; a bare ID matches any kind, "
+             "KIND:ID only that kind (blocks, parent-child, related, "
+             "discovered-from). Rows name the matching kind(s).",
+    )
+
+
+def resolve_references_scope(raw, be, *, prog, json_mode=False):
+    """Parse a `--references` scope into ``(specs, rc)``.
+
+    ``specs`` is a set of ``(kind_or_None, canonical id)``, or None when the
+    flag was absent. Empty list, malformed id, unknown kind, and an id the
+    store does not hold are each exit 2 (the `--parent` rule, IM-238).
+    """
+    import deps as _deps  # noqa: E402
+    import errors as _errors  # noqa: E402
+    import inbound as _inbound  # noqa: E402
+    import search as _search  # noqa: E402
+
+    if raw is None:
+        return None, None
+    items = _search.parse_csv_set(raw)
+
+    def _refuse(message, reason, **fields):
+        emit_error(_errors.UsageError(message, flag="--references",
+                                      reason=reason, **fields),
+                   prog=prog, json_mode=json_mode)
+        return None, _errors.EXIT_USAGE
+
+    if not items:
+        shown = raw if isinstance(raw, str) else ",".join(raw)
+        return _refuse("--references was given but names no issue after "
+                       f"parsing {shown!r}; drop the flag to read every "
+                       "issue", "empty-references-scope")
+    out = set()
+    for item in sorted(items):
+        try:
+            kind, raw_id = _inbound.parse_operand(item)
+        except ValueError as e:
+            bad = str(e).partition(":")[2]
+            return _refuse(f"--references {item!r}: unknown edge kind "
+                           f"{bad!r} (expected one of "
+                           f"{', '.join(_deps.IM_DEP_KINDS)})",
+                           "unknown-references-kind", value=item)
+        try:
+            res = be.resolve(raw_id)
+        except ValueError:
+            return _refuse(f"--references {item!r} is not an issue id "
+                           "(expected [KIND:]PREFIX-NNN)",
+                           "bad-references-id", value=item)
+        if not res.exists:
+            return _refuse(f"--references {item!r}: no such issue in this "
+                           "store", "unknown-references-target",
+                           value=res.id)
+        out.add((kind, idresolve.canonicalize_target(res.id, None) or res.id))
+    return out, None
+
+
+def references_capabilities(specs):
+    """Backend capabilities a `--references` scope needs: one per kind it
+    names; a bare id (any kind) needs all four."""
+    import deps as _deps  # noqa: E402
+
+    kinds = set()
+    for kind, _target in specs or ():
+        kinds.update(_deps.IM_DEP_KINDS if kind is None else (kind,))
+    return tuple("deps." + k for k in _deps.IM_DEP_KINDS if k in kinds)
 
 
 def reversed_parent_edge_targets(be, parent):
@@ -385,7 +462,7 @@ def emit_error(err, *, prog, json_mode=False):
     print(err.format_stderr(prog, json_mode=json_mode), file=sys.stderr)
 
 
-def structured_parser_errors(parser):
+def structured_parser_errors(parser, refine=None, argv=None):
     """Make a subparser's own argument errors exit through the payload.
 
     IM-260: a converted verb carries the branchable payload on EVERY
@@ -397,14 +474,19 @@ def structured_parser_errors(parser):
     the usage line still prints for humans, then a ``UsageError`` carrying
     the argparse message rides up to the dispatcher backstop, which
     renders the `key=value` line (or the one-line JSON object when argv
-    carries `--json`) and exits 2. Call it from a converted verb's
+    carries `--json`) and exits 2. `refine(message, argv)` receives the
+    argv the dispatcher was given (never `sys.argv`; output is a function
+    of the argv passed to `main()` alone). Call it from a converted verb's
     ``register()``; unconverted verbs keep argparse's prose exit.
     """
     import errors  # noqa: E402  (lazy: keeps common.py import-cheap)
 
     def _error(message):
         parser.print_usage(sys.stderr)
-        raise errors.UsageError(message, reason="bad-arguments")
+        # `refine` lets a verb swap argparse's bare message for a targeted
+        # one when it recognises a common wrong shape (IM-224).
+        raise (refine(message, argv) if refine else None) or errors.UsageError(
+            message, reason="bad-arguments")
 
     parser.error = _error
 

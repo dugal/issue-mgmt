@@ -26,6 +26,23 @@ Checks, each keyed to the `surface.*` requirement it enforces:
                           surface.one-meaning-per-flag (IM-288)
   class-contract          surface.verb-class-contract
   long-flags-only         surface.long-flags-only
+  semantic-declarations   surface.semantic-uniformity (IM-341)
+  semantic-uniformity     surface.semantic-uniformity (IM-341)
+  verb-parity             surface.semantic-uniformity (IM-341)
+
+The first seven are syntactic: concepts are atoms, so a new flag always
+passed by registering a new concept, and two concepts that are the same
+operation in two grammars were invisible (create --set-section-file vs
+edit --section ... --replace-file, IM-342). The last three are the
+semantic layer: every concept declares WHAT it does -- operation, target,
+source, grammar, from closed vocabularies in the registry's `semantics`
+block -- plus the nearest existing concept and why it is distinct. Two
+concepts with one (operation, target, source) are one operation spelled
+twice, and a concept on one verb of a declared sibling family must have
+its operation on every member. The labels are self-declared, so relabelling
+evades the mechanical half; the nearest-concept justification is what a
+reviewer reads at the registration step to catch that (docs/plan.md
+"Convention: surface governance").
 
 Two clauses are deliberately NOT implemented here, each because another
 authority already owns it and a second implementation would be a second
@@ -43,7 +60,7 @@ non-interactive refusal, dry-run coverage, exit-code space) are recorded in
 the registry's `unenforced` table with the issue that owns each, and
 `tests/test_surface_lint.py` asserts that every `surface.*` requirement is
 either enforced by a check here or listed there -- so the gap between the
-twelve clauses and what is mechanically checked is itself visible and
+adopted clauses and what is mechanically checked is itself visible and
 shrink-only.
 
 Waivers live in the registry's `waivers` list, each naming the open issue
@@ -69,7 +86,13 @@ REGISTRY_PATH = REPO_ROOT / "docs" / "cli-vocabulary.json"
 MANIFEST_PATH = REPO_ROOT / "docs" / "cli-surface.json"
 REQUIREMENTS_PATH = REPO_ROOT / "docs" / "requirements.md"
 
-SCHEMA = 1
+SCHEMA = 2
+
+SEMANTIC_CLAUSE = "surface.semantic-uniformity"
+# The four fields every concept declares for the semantic layer, each drawn
+# from the same-named vocabulary in the registry's `semantics` block.
+SEMANTIC_FIELDS = (("operation", "operations"), ("target", "targets"),
+                   ("source", "sources"), ("grammar", "grammars"))
 
 # A flag's value space, normalized away from the argparse implementation
 # detail the manifest records. `--help` is registered three different ways
@@ -239,7 +262,93 @@ def validate_registry(registry):
                 f"{where} names no deciding issue; an exemption is a "
                 f"permanent licence recorded through a decision issue, and "
                 f"a tracked gap belongs in `waivers` under an open owner")
+    validate_semantics(registry)
     return registry
+
+
+def validate_semantics(registry):
+    """Fail loud on a `semantics` block that cannot be reasoned about.
+
+    A concept MISSING a semantic field is a lint finding (the field's
+    presence is the registration obligation); a concept naming a value
+    outside the declared vocabulary is an authoring error, like a flag
+    pointing at an unknown concept -- "same operation" is unanswerable
+    over a vocabulary nobody closed.
+    """
+    sem = registry.get("semantics")
+    if not isinstance(sem, dict):
+        raise LintError("registry declares no `semantics` block")
+    for _, vocab in SEMANTIC_FIELDS:
+        if not isinstance(sem.get(vocab), dict) or not sem[vocab]:
+            raise LintError(f"`semantics` declares no {vocab} vocabulary")
+    for name, grammar in sorted(sem["grammars"].items()):
+        if not isinstance(grammar, dict) or not grammar.get("meaning") \
+                or not isinstance(grammar.get("parity"), bool):
+            raise LintError(f"grammar {name!r} needs a `meaning` and a "
+                            f"boolean `parity`")
+    concepts = registry["concepts"]
+
+    for cid, concept in sorted(concepts.items()):
+        for field, vocab in SEMANTIC_FIELDS:
+            value = concept.get(field)
+            if value is not None and value not in sem[vocab]:
+                raise LintError(f"concept {cid!r} declares {field} "
+                                f"{value!r}, which is not in the `semantics` "
+                                f"{vocab} vocabulary -- extend the "
+                                f"vocabulary deliberately, or pick an "
+                                f"existing value")
+        nearest = concept.get("nearest")
+        if nearest is None:
+            continue
+        if not isinstance(nearest, dict) or "concept" not in nearest:
+            raise LintError(f"concept {cid!r} declares a `nearest` that is "
+                            f"not {{concept, why}}")
+        other = nearest["concept"]
+        if other is not None and (other not in concepts or other == cid):
+            raise LintError(f"concept {cid!r} names nearest concept "
+                            f"{other!r}, which is not another registered "
+                            f"concept")
+
+    names = set()
+    for family in sem.get("families", []):
+        for field in ("name", "verbs", "targets", "decided_by"):
+            if not family.get(field):
+                raise LintError(f"family {family!r} declares no {field}")
+        if len(family["verbs"]) < 2:
+            raise LintError(f"family {family['name']!r} names fewer than "
+                            f"two verbs; parity needs siblings")
+        for target in family["targets"]:
+            if target not in sem["targets"]:
+                raise LintError(f"family {family['name']!r} scopes unknown "
+                                f"target {target!r}")
+        if family["name"] in names:
+            raise LintError(f"duplicate family {family['name']!r}")
+        names.add(family["name"])
+
+    for ex in sem.get("parity_exemptions", []):
+        for field in ("family", "verb", "concept", "reason", "decided_by"):
+            if not ex.get(field):
+                raise LintError(
+                    f"parity exemption {ex!r} declares no {field}; an "
+                    f"exemption is a permanent licence recorded through a "
+                    f"decision issue, and a tracked gap belongs in `waivers` "
+                    f"under an open owner")
+        if ex["family"] not in names:
+            raise LintError(f"parity exemption names unknown family "
+                            f"{ex['family']!r}")
+        if ex["concept"] not in concepts:
+            raise LintError(f"parity exemption names unknown concept "
+                            f"{ex['concept']!r}")
+
+    for lic in sem.get("licenses", []):
+        pair = lic.get("concepts")
+        if not isinstance(pair, list) or len(set(pair)) != 2 \
+                or any(c not in concepts for c in pair):
+            raise LintError(f"semantic licence {lic!r} must name exactly two "
+                            f"registered concepts")
+        if not lic.get("licensed_by") or not lic.get("reason"):
+            raise LintError(f"semantic licence for {pair} needs "
+                            f"`licensed_by` and `reason`")
 
 
 def concept_for(decl, verb_path) -> str:
@@ -683,6 +792,228 @@ def check_long_flags_only(manifest, registry, findings, **_):
 
 
 # --------------------------------------------------------------------------
+# semantic layer (IM-341)
+
+
+def semantic_tuple(concept):
+    """(operation, target, source), or None when any field is undeclared."""
+    values = tuple(concept.get(field) for field in
+                   ("operation", "target", "source"))
+    return None if None in values else values
+
+
+def live_concepts_by_verb(manifest, registry) -> dict:
+    """verb path -> set of concept ids that verb carries through a flag."""
+    carried = {}
+    uses = flag_uses(manifest)
+    for name, decl in registry["flags"].items():
+        for path, _, _ in uses.get(name, []):
+            carried.setdefault(path, set()).add(concept_for(decl, path))
+    return carried
+
+
+def check_semantic_declarations(manifest, registry, findings, **_):
+    """Every concept declares what it does and what it is nearest to.
+
+    Missing fields are findings, not authoring errors: the registration
+    obligation is the point, and a field's PRESENCE is checkable even
+    though its truth is a reviewer's call. Both findings are unwaivable --
+    a concept that declares nothing cannot be measured by the rules below,
+    so waiving it would hide it from them.
+    """
+    for cid, concept in sorted(registry["concepts"].items()):
+        missing = [field for field, _ in SEMANTIC_FIELDS
+                   if not concept.get(field)]
+        if missing:
+            findings.append(Finding(
+                SEMANTIC_CLAUSE, "semantic-declarations",
+                f"semantic-fields:{cid}",
+                f"concept {cid!r} declares no {', '.join(missing)}; every "
+                f"concept states its operation, target, source, and grammar "
+                f"so two concepts that are one operation can be seen"))
+        nearest = concept.get("nearest")
+        if not isinstance(nearest, dict) or not str(
+                nearest.get("why") or "").strip():
+            findings.append(Finding(
+                SEMANTIC_CLAUSE, "semantic-declarations",
+                f"nearest-concept:{cid}",
+                f"concept {cid!r} names no nearest existing concept with a "
+                f"reason it is distinct (or concept null with \"none -- "
+                f"first of its operation\"); the justification is what the "
+                f"registration review reads, because the labels alone can "
+                f"be chosen to evade the mechanical check"))
+
+
+def _pair_key(registry, a, b):
+    """Canonical spellings, sorted, so the key names the surface element
+    and stays stable whichever concept is visited first."""
+    names = sorted(registry["concepts"][c]["canonical"] for c in (a, b))
+    return "+".join(names)
+
+
+def check_semantic_uniformity(manifest, registry, findings, *,
+                              req_keys=None, **_):
+    """Same operation, one concept, one grammar.
+
+    Two live concepts sharing (operation, target, source) are one operation
+    registered twice. Differing grammars is a `grammar-split` -- the
+    IM-342 instance, a fused NAME=PATH operand on create and a selector
+    plus an op flag on edit; matching grammars under two spellings is a
+    `spelling-split`. Either is licensed only by a requirement key naming
+    the capability that makes the split deliberate (`semantics.licenses`),
+    the same licence currency the value-space deviations use.
+    """
+    if req_keys is None:
+        req_keys = requirement_keys()
+    concepts = registry["concepts"]
+    live = set()
+    for carried in live_concepts_by_verb(manifest, registry).values():
+        live |= carried
+
+    groups = {}
+    for cid in sorted(live):
+        key = semantic_tuple(concepts[cid])
+        if key is not None:
+            groups.setdefault(key, []).append(cid)
+
+    licences = {}
+    for lic in registry["semantics"].get("licenses", []):
+        a, b = sorted(lic["concepts"])
+        licences[(a, b)] = lic
+    seen_pairs = set()
+
+    for key, members in sorted(groups.items()):
+        for i, a in enumerate(members):
+            for b in members[i + 1:]:
+                pair = tuple(sorted((a, b)))
+                seen_pairs.add(pair)
+                lic = licences.get(pair)
+                pair_key = _pair_key(registry, a, b)
+                if lic is not None:
+                    if lic["licensed_by"] not in req_keys:
+                        findings.append(Finding(
+                            SEMANTIC_CLAUSE, "semantic-uniformity",
+                            f"unknown-license:{pair_key}:"
+                            f"{lic['licensed_by']}",
+                            f"the semantic licence for {pair_key} cites "
+                            f"{lic['licensed_by']!r}, which is not a [REQ:] "
+                            f"key in docs/requirements.md"))
+                    continue
+                ga = concepts[a].get("grammar")
+                gb = concepts[b].get("grammar")
+                op = "/".join(key)
+                if ga != gb:
+                    findings.append(Finding(
+                        SEMANTIC_CLAUSE, "semantic-uniformity",
+                        f"grammar-split:{pair_key}",
+                        f"{concepts[a]['canonical']} ({a}, {ga}) and "
+                        f"{concepts[b]['canonical']} ({b}, {gb}) are one "
+                        f"operation ({op}) in two grammars; an agent that "
+                        f"learned one carries it to the other and exits 2. "
+                        f"Converge the grammar, or license the split with "
+                        f"the requirement key documenting it"))
+                else:
+                    findings.append(Finding(
+                        SEMANTIC_CLAUSE, "semantic-uniformity",
+                        f"spelling-split:{pair_key}",
+                        f"{concepts[a]['canonical']} ({a}) and "
+                        f"{concepts[b]['canonical']} ({b}) are one operation "
+                        f"({op}) in one grammar ({ga}) under two concepts; "
+                        f"one operation is one concept with one spelling"))
+
+    for pair, lic in sorted(licences.items()):
+        if pair not in seen_pairs:
+            findings.append(Finding(
+                SEMANTIC_CLAUSE, "semantic-uniformity",
+                f"obsolete-semantic-license:{_pair_key(registry, *pair)}",
+                f"the semantic licence for {', '.join(pair)} covers no "
+                f"split any more -- the concepts converged or diverged in "
+                f"meaning, so drop the licence"))
+
+
+def check_verb_parity(manifest, registry, findings, **_):
+    """Sibling verbs offer the same operations on the targets they share.
+
+    A declared family (create/edit first) scopes a set of targets; every
+    concept carried by one member whose target is in scope and whose
+    grammar takes part in parity (modifiers and selectors qualify another
+    flag's operation, so they are measured through it) must have its
+    (operation, target, source) on every other member. A gap is a finding,
+    waivable to an open owner; a permanent "does not apply" is a
+    `parity_exemptions` row naming the decision issue, shrink-only like a
+    class-contract exemption.
+    """
+    sem = registry["semantics"]
+    concepts = registry["concepts"]
+    grammars = sem["grammars"]
+    carried = live_concepts_by_verb(manifest, registry)
+    live_paths = {v["path"] for v in manifest["verbs"]}
+    exemptions = {(e["family"], e["verb"], e["concept"]): e
+                  for e in sem.get("parity_exemptions", [])}
+    claimed = set()
+
+    for family in sem.get("families", []):
+        name = family["name"]
+        for path in family["verbs"]:
+            if path not in live_paths:
+                findings.append(Finding(
+                    SEMANTIC_CLAUSE, "verb-parity",
+                    f"obsolete-family-verb:{name}:{path}",
+                    f"family {name!r} names `{path}`, which the surface no "
+                    f"longer carries"))
+        scope = set(family["targets"])
+
+        def in_scope(cid):
+            c = concepts[cid]
+            return (semantic_tuple(c) is not None and c["target"] in scope
+                    and grammars.get(c.get("grammar"), {}).get("parity"))
+
+        offered = {path: {semantic_tuple(concepts[c])
+                          for c in carried.get(path, set()) if in_scope(c)}
+                   for path in family["verbs"]}
+        for path in family["verbs"]:
+            for cid in sorted(c for c in carried.get(path, set())
+                              if in_scope(c)):
+                want = semantic_tuple(concepts[cid])
+                for other in family["verbs"]:
+                    if other == path or other not in live_paths:
+                        continue
+                    ex_key = (name, other, cid)
+                    if want in offered[other]:
+                        if ex_key in exemptions:
+                            claimed.add(ex_key)
+                            findings.append(Finding(
+                                SEMANTIC_CLAUSE, "verb-parity",
+                                f"obsolete-parity-exemption:"
+                                f"{concepts[cid]['canonical']}@{other}",
+                                f"`{other}` is exempted from {cid!r} and now "
+                                f"offers its operation -- remove the "
+                                f"exemption"))
+                        continue
+                    if ex_key in exemptions:
+                        claimed.add(ex_key)
+                        continue
+                    findings.append(Finding(
+                        SEMANTIC_CLAUSE, "verb-parity",
+                        f"verb-parity:{concepts[cid]['canonical']}@{other}",
+                        f"`{path}` offers {concepts[cid]['canonical']} "
+                        f"({'/'.join(want)}) and its sibling `{other}` "
+                        f"(family {name!r}) offers no concept with that "
+                        f"operation; an agent that learned it on one sibling "
+                        f"exits 2 on the other. Add it, or record why the "
+                        f"operation does not apply there"))
+
+    for key in sorted(set(exemptions) - claimed):
+        fam, path, cid = key
+        findings.append(Finding(
+            SEMANTIC_CLAUSE, "verb-parity",
+            f"unreachable-parity-exemption:{fam}:{cid}@{path}",
+            f"the parity exemption for {cid!r} on `{path}` (family {fam!r}) "
+            f"names no obligation the family makes -- the concept left the "
+            f"family's scope, or no sibling carries it"))
+
+
+# --------------------------------------------------------------------------
 # waiver reconciliation
 
 CHECKS = (
@@ -693,6 +1024,9 @@ CHECKS = (
     check_positional_vocabulary,
     check_class_contract,
     check_long_flags_only,
+    check_semantic_declarations,
+    check_semantic_uniformity,
+    check_verb_parity,
 )
 
 # A waiver can never suppress a finding ABOUT the declarations themselves.
@@ -706,6 +1040,9 @@ UNWAIVABLE_PREFIXES = (
     "unknown-exemption-decision:",
     "obsolete-positional:",
     "unowned-unenforced:",
+    "semantic-fields:", "nearest-concept:",
+    "obsolete-semantic-license:", "obsolete-parity-exemption:",
+    "unreachable-parity-exemption:", "obsolete-family-verb:",
 )
 
 
@@ -789,6 +1126,21 @@ def lint(manifest, registry, *, issue_status=None, req_keys=None):
                     f"vetted it, which the store does not have. An "
                     f"exemption's decided_by is provenance, so a closed "
                     f"decision issue is fine -- a missing one is not"))
+
+        sem = registry.get("semantics", {})
+        decisions = [(f"family:{fam['name']}", fam["decided_by"])
+                     for fam in sem.get("families", [])]
+        decisions += [(f"parity:{ex['verb']}:{ex['concept']}",
+                       ex["decided_by"])
+                      for ex in sem.get("parity_exemptions", [])]
+        for where, issue_id in decisions:
+            if issue_status(issue_id) is None:
+                findings.append(Finding(
+                    SEMANTIC_CLAUSE, "verb-parity",
+                    f"unknown-exemption-decision:{where}",
+                    f"the {where} declaration records {issue_id} as the "
+                    f"decision that vetted it, which the store does not "
+                    f"have"))
 
     unwaived, waived = [], []
     for finding in findings:

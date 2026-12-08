@@ -24,6 +24,8 @@
 #                                    uniform unless licensed
 #   surface.verb-class-contract   -- each class's obligatory flags
 #   surface.long-flags-only       -- -h is the only short flag
+#   surface.semantic-uniformity   -- same operation, one grammar; sibling
+#                                    verbs offer the same operations
 
 set -u
 
@@ -275,9 +277,9 @@ for waiver in registry["waivers"]:
         entry["positionals"] = [p for p in entry["positionals"]
                                 if p["dest"] not in dests]
         continue
-    found = re.search(r"--[a-z0-9-]+", waiver["key"])
-    if found:
-        flags.add(found.group(0))
+    # A semantic-layer key names every spelling involved
+    # (`grammar-split:--a+--b`), so retire them all.
+    flags.update(re.findall(r"--[a-z0-9-]+", waiver["key"]))
 for verb in manifest["verbs"]:
     verb["flags"] = [f for f in verb["flags"] if not set(f["names"]) & flags]
 for name in flags:
@@ -315,6 +317,72 @@ if python3 "$WORK/assert_shape.py" "$WORK/zero.json" \
   pass "the --json shape assertions hold at a zero baseline"
 else
   fail "the shape assertions require a non-empty baseline"
+fi
+
+# ---------------------------------------------------------------------------
+echo "[5] the semantic layer: same operation, one grammar; siblings agree"
+# ---------------------------------------------------------------------------
+
+# The instance the layer was built for (IM-341): create --set-section-file
+# NAME=PATH and edit --section NAME --replace-file PATH are one operation in
+# two grammars. Without its waiver the lint must name it; and a concept
+# that stops declaring its semantics must fail however it is waived.
+# COVERS: surface.semantic-uniformity
+OUT=$(cd "$PROJECT_ROOT" && python3 - <<'PY'
+import sys
+sys.path.insert(0, "scripts")
+import surface_lint as s
+manifest = s.manifest_from_disk()
+registry = s.load_registry()
+key = "grammar-split:--replace-file+--set-section-file"
+registry["waivers"] = [w for w in registry["waivers"] if w["key"] != key]
+del registry["concepts"]["note-date"]["grammar"]
+registry["waivers"].append({
+    "clause": "surface.semantic-uniformity",
+    "key": "semantic-fields:note-date",
+    "issue": "IM-000", "note": "fixture: tries to hide a missing field"})
+unwaived, _ = s.lint(manifest, registry)
+print("\n".join(f.key for f in unwaived))
+PY
+)
+if printf '%s\n' "$OUT" \
+   | grep -q "grammar-split:--replace-file+--set-section-file"; then
+  pass "the create/edit section-file grammar split is a finding"
+else
+  fail "the lint passed one operation spelled in two grammars"
+fi
+# COVERS: surface.semantic-uniformity
+if printf '%s\n' "$OUT" | grep -q "semantic-fields:note-date"; then
+  pass "a concept missing a semantic field fails, waiver or not"
+else
+  fail "a concept with no declared grammar passed"
+fi
+
+# Parity: drop create's only file-sourced section-body write; edit's
+# --replace-file then has no sibling operation on create.
+# COVERS: surface.semantic-uniformity
+OUT=$(cd "$PROJECT_ROOT" && python3 - <<'PY'
+import sys
+sys.path.insert(0, "scripts")
+import surface_lint as s
+manifest = s.manifest_from_disk()
+registry = s.load_registry()
+create = next(v for v in manifest["verbs"] if v["path"] == "issue create")
+create["flags"] = [f for f in create["flags"]
+                   if "--set-section-file" not in f["names"]]
+registry["flags"].pop("--set-section-file")
+registry["concepts"].pop("section-seed-file")
+registry["waivers"] = [w for w in registry["waivers"]
+                       if "--set-section-file" not in w["key"]]
+unwaived, _ = s.lint(manifest, registry)
+print("\n".join(f.key for f in unwaived))
+PY
+)
+if printf '%s\n' "$OUT" | grep -q "verb-parity:--replace-file@issue create"
+then
+  pass "an operation one sibling offers and the other lacks is a finding"
+else
+  fail "the lint passed a create/edit parity gap"
 fi
 
 echo

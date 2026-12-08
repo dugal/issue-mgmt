@@ -113,6 +113,12 @@ _DEP_QUALIFIER_FLAGS = {"--kind", "--dep-note"}
 # needs to normalize them. `--kind` is canonical on both verbs.
 
 
+EDIT_SIBLING_REMEDY = (
+    "give it its own section with --add-section NAME --body-file PATH "
+    "(or --add-section NAME --body TEXT)"
+)
+
+
 def _check_body_nests(text, op_label, anchor_label):
     """Refuse body text whose structure would damage the section model.
 
@@ -125,7 +131,8 @@ def _check_body_nests(text, op_label, anchor_label):
     contract) naming the offending line; runs at parse time, before any
     lock is acquired.
     """
-    frontmatter.check_body_nests(text, op_label, anchor_label)
+    frontmatter.check_body_nests(text, op_label, anchor_label,
+                                 EDIT_SIBLING_REMEDY)
 
 
 def interpret_section_actions(ordered_flags):

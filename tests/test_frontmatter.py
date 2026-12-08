@@ -740,6 +740,14 @@ class CheckBodyNests(unittest.TestCase):
         self.assertIn("'## esc'", msg)
         self.assertIn("escape", msg)
 
+    def test_sibling_remedy_named_before_demote(self):
+        with self.assertRaises(ValueError) as ctx:
+            frontmatter.check_body_nests(
+                "## esc\n", "", "--set-section 'S'", "give it X")
+        msg = str(ctx.exception)
+        self.assertIn("sibling section, give it X;", msg)
+        self.assertLess(msg.index("give it X"), msg.index("demote"))
+
     def test_unclosed_fence_raises_naming_opener(self):
         with self.assertRaises(ValueError) as ctx:
             frontmatter.check_body_nests(

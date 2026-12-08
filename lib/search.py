@@ -44,6 +44,7 @@ from typing import Iterable, List, Optional, Set
 import deps
 import frontmatter
 import idresolve
+import inbound
 import storescan
 
 # Aliased to the single shared grammar in lib/idresolve.py.
@@ -70,9 +71,12 @@ class IssueMatch:
     type: str
     body_matches: List[BodyMatch] = field(default_factory=list)
     title_match: bool = False
+    # Matching edges under --references, else None; the JSON key is present
+    # exactly when the flag was given (a function of argv, IM-354).
+    references: Optional[List[dict]] = None
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "id": self.id,
             "store": self.store,
             "title": self.title,
@@ -82,6 +86,9 @@ class IssueMatch:
             "title_match": self.title_match,
             "body_matches": [bm.to_dict() for bm in self.body_matches],
         }
+        if self.references is not None:
+            d["references"] = [dict(e) for e in self.references]
+        return d
 
     @classmethod
     def json_fields(cls) -> tuple:
@@ -96,6 +103,7 @@ class IssueMatch:
         """
         probe = cls(
             id="", store=None, title="", status="", priority="", type="",
+            references=[],
         )
         return tuple(probe.to_dict().keys())
 
@@ -191,6 +199,8 @@ class FrontmatterFilter:
     statuses: Optional[Set[str]] = None
     types: Optional[Set[str]] = None
     parents: Optional[Set[str]] = None
+    # (kind_or_None, canonical id) specs from --references (IM-354).
+    references: Optional[Set[tuple]] = None
 
     def accepts(self, fm_lines, id_value: str) -> bool:
         if self.prefixes is not None:
@@ -206,7 +216,10 @@ class FrontmatterFilter:
             if ftype not in self.types:
                 return False
         if self.parents is not None:
-            if not deps.edge_targets(fm_lines, "parent-child") & self.parents:
+            if not inbound.matches(fm_lines, inbound.parent_specs(self.parents)):
+                return False
+        if self.references is not None:
+            if not inbound.matches(fm_lines, self.references):
                 return False
         return True
 
@@ -286,6 +299,8 @@ def match_record(
         type=frontmatter.get_field(fm_lines, "type") or "",
         body_matches=body_matches,
         title_match=title_match,
+        references=(inbound.matching_edges(fm_lines, ff.references)
+                    if ff.references is not None else None),
     )
 
 

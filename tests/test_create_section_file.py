@@ -194,6 +194,12 @@ class CreateSetSectionFileTests(_StoreCase):
         payload = json.loads(r.stderr.decode().strip().splitlines()[-1])
         self.assertEqual(payload["reason"], "escaping-header")
         self.assertFalse((self.store / "ZZ").exists())
+        # IM-344: create's own sibling remedy first, then the demote remedy.
+        text = r.stderr.decode()
+        self.assertIn("--set-section-file NAME=PATH", text)
+        self.assertIn("--set-section NAME=TEXT", text)
+        self.assertLess(text.index("--set-section-file NAME=PATH"),
+                        text.index("demote"))
 
     def test_help_states_from_file_replaces_whole_body(self):
         r = subprocess.run([sys.executable, str(ISSUE), "create", "--help"],
@@ -210,6 +216,18 @@ class EditAddSectionBodyFileTests(_StoreCase):
         super().setUp()
         r = self.create()
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_edit_escaping_header_names_edit_remedy(self):
+        # IM-344: edit spells the sibling remedy with its own flags.
+        r = self.cli("edit", "ZZ-001", "--section", "Summary",
+                     "--append", "x\n## Approach\n", "--json")
+        self.assertEqual(r.returncode, 2)
+        text = r.stderr.decode()
+        self.assertIn("escaping-header", text)
+        self.assertIn("--add-section NAME --body-file PATH", text)
+        self.assertLess(text.index("--add-section NAME"),
+                        text.index("demote"))
+        self.assertNotIn("--set-section-file", text)
 
     def test_path_form_adds_section_with_content(self):
         path = self.write("d.md", HOSTILE)

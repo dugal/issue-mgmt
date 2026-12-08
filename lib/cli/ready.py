@@ -39,6 +39,7 @@ import errors  # noqa: E402
 import frontmatter  # noqa: E402
 import jsonfields  # noqa: E402
 import idresolve  # noqa: E402
+import inbound  # noqa: E402
 import lease  # noqa: E402
 
 from . import common
@@ -71,7 +72,7 @@ SURFACE_STRUCTURED_ERRORS = "converted"
 # value space (the raw frontmatter value, "" when absent); `created` is the
 # raw frontmatter date, "" when absent.
 VALID_JSON_FIELDS = ("id", "store", "title", "prefix",
-                     "priority", "type", "created")
+                     "priority", "type", "created", "references")
 
 # Aliased to the single shared grammar in lib/idresolve.py.
 _ID_RE = idresolve.ID_RE
@@ -130,6 +131,7 @@ def register(subparsers):
     # IM-329: the whole-phase view -- the ready subset of one parent's
     # children. Same helper (and so the same value space) as list/search.
     common.add_parent_filter_flag(p)
+    common.add_references_filter_flag(p)
     # IM-241 / surface.explicit-output-mode: human-readable text is the
     # default on every verb and --json is the opt-in. `ready` defaulted to
     # JSON with a --text opt-out through v3.3.x -- the surface's only
@@ -209,7 +211,6 @@ def sweep_store(be):
             "title": frontmatter.get_field(fm_lines, "title") or "",
             "prefix": id_prefix(stem),
             "blocks_targets": blocks_targets,
-            "parent_targets": deps.edge_targets(fm_lines, "parent-child"),
             "fm_lines": fm_lines,
         }
     return records
@@ -244,14 +245,19 @@ def _sort_key(record):
     )
 
 
-def compute_ready(records, prefixes, actor, store=None, parents=None):
+def compute_ready(records, prefixes, actor, store=None, parents=None,
+                  references=None):
     # `parents` scopes candidates like `prefixes` does: blocker status is
     # still resolved against the whole store (IM-329).
     candidates = sorted(
         (rec for rec in records.values()
          if rec["status"] == READY_SOURCE_STATUS
          and (prefixes is None or rec["prefix"] in prefixes)
-         and (parents is None or rec["parent_targets"] & parents)),
+         and (parents is None
+              or inbound.matches(rec["fm_lines"],
+                                 inbound.parent_specs(parents)))
+         and (references is None
+              or inbound.matches(rec["fm_lines"], references))),
         key=_sort_key,
     )
     ready = []
@@ -278,13 +284,17 @@ def compute_ready(records, prefixes, actor, store=None, parents=None):
                 })
                 continue
         # `store` locates the record (IM-305): <store>/<prefix>/<id>.md.
-        ready.append({
+        row = {
             "id": rec["id"], "store": store, "title": rec["title"],
             "prefix": rec["prefix"],
             "priority": rec["priority"] or "",
             "type": rec["type"],
             "created": rec["created"],
-        })
+        }
+        if references is not None:
+            row["references"] = inbound.matching_edges(
+                rec["fm_lines"], references)
+        ready.append(row)
     return ready, filtered
 
 
@@ -309,7 +319,11 @@ def render_text(ready, filtered, show_filtered):
     if ready:
         width = max(len(r["id"]) for r in ready)
         for r in ready:
-            lines.append("  %-*s  %s" % (width, r["id"], r["title"]))
+            line = "  %-*s  %s" % (width, r["id"], r["title"])
+            if "references" in r:
+                line += "  [%s]" % ",".join(
+                    sorted({e["type"] for e in r["references"]}))
+            lines.append(line)
     else:
         lines.append("  (none)")
     if show_filtered and filtered:
@@ -377,6 +391,13 @@ def run(args):
         needs.append("claim.lease")
     if args.parent is not None:
         needs.append("deps.parent-child")
+    references, rc = common.resolve_references_scope(
+        args.references, be, prog=prog, json_mode=json_stderr)
+    if rc is not None:
+        return rc
+    for cap in common.references_capabilities(references):
+        if cap not in needs:
+            needs.append(cap)
     advisory, rc = common.require_capabilities(
         be, tuple(needs), prog=prog, json_mode=json_stderr)
     if rc is not None:
@@ -411,7 +432,7 @@ def run(args):
     records = sweep_store(be)
     ready, filtered = compute_ready(
         records, prefixes, args.actor, store=be.store_label(),
-        parents=parents)
+        parents=parents, references=references)
 
     if args.limit > 0 and len(ready) > args.limit:
         suppressed = len(ready) - args.limit

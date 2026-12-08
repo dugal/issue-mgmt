@@ -13,4 +13,5 @@ coverage.xml
 .venv-dev/
 .coverage-system-ready
 .claude/*.lock
+# pre-IM-346 per-worktree session state; now under .git/
 .claude/issue-mgmt-sessions/

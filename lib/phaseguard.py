@@ -27,10 +27,10 @@ issues across prefixes.
 
 from __future__ import annotations
 
-import deps
 import errors
 import frontmatter
 import idresolve
+import inbound
 
 PHASE_TYPE = "phase"
 TERMINAL_STATES = frozenset({"done", "cancelled"})
@@ -90,15 +90,9 @@ def active_children(be, parent_id):
     """``[(id, status), ...]`` of every active issue carrying a parent-child
     edge to ``parent_id``, across every prefix, sorted by id."""
     target = _canonical(parent_id)
-    out = []
-    for record in be.list(statuses=ACTIVE_STATES):
-        child_id = frontmatter.get_field(record.fm_lines, "id") or record.id
-        if _canonical(child_id) == target:
-            continue
-        if target in deps.edge_targets(record.fm_lines, "parent-child"):
-            out.append((child_id,
-                        frontmatter.get_field(record.fm_lines, "status")))
-    return sorted(out)
+    rows = inbound.inbound(be.list(statuses=ACTIVE_STATES), target,
+                           (inbound.PARENT_KIND,))
+    return sorted((cid, status) for cid, _kind, status, _title in rows)
 
 
 def check_close(be, phase_id, fm_lines, current, target_state, *,

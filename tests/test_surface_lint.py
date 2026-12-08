@@ -597,9 +597,9 @@ class WaiverBaselineTests(unittest.TestCase):
                 entry["positionals"] = [p for p in entry["positionals"]
                                         if p["dest"] not in dests]
                 continue
-            found = re.search(r"--[a-z0-9-]+", waiver["key"])
-            if found:
-                flags.add(found.group(0))
+            # A semantic-layer key names every spelling involved
+            # (`grammar-split:--a+--b`), so retire them all.
+            flags.update(re.findall(r"--[a-z0-9-]+", waiver["key"]))
         for entry in manifest["verbs"]:
             entry["flags"] = [f for f in entry["flags"]
                               if not set(f["names"]) & flags]
@@ -632,6 +632,270 @@ class WaiverBaselineTests(unittest.TestCase):
             with self.subTest(key=waiver["key"]):
                 self.assertRegex(waiver["issue"], r"^[A-Z]+-\d+$")
                 self.assertTrue(waiver["clause"].startswith("surface."))
+
+
+class SemanticLayerTests(unittest.TestCase):
+    """The semantic layer (IM-341): same operation, one grammar; siblings
+    offer the same operations.
+
+    The syntactic checks above treat concepts as atoms, which is how
+    `create --set-section-file NAME=PATH` and `edit --section NAME
+    --replace-file PATH` -- one operation in two grammars -- passed. Each
+    rule here is proven to bite on a synthetic fixture and to stay silent
+    on the licensed or exempted shape, so a rule that stopped working
+    fails here rather than in the next divergence.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base_manifest = surface_lint.manifest_from_disk()
+        cls.base_registry = surface_lint.load_registry()
+        cls.req_keys = surface_lint.requirement_keys()
+
+    def registry(self):
+        return copy.deepcopy(self.base_registry)
+
+    def manifest(self):
+        return copy.deepcopy(self.base_manifest)
+
+    def lint(self, manifest=None, registry=None, **kw):
+        kw.setdefault("req_keys", self.req_keys)
+        return surface_lint.lint(manifest or self.manifest(),
+                                 registry or self.registry(), **kw)
+
+    def retuple(self, registry, cid, like, grammar):
+        """Give `cid` the (operation, target, source) of `like`."""
+        for field in ("operation", "target", "source"):
+            registry["concepts"][cid][field] = \
+                registry["concepts"][like][field]
+        registry["concepts"][cid]["grammar"] = grammar
+
+    # -- the IM-342 instance -------------------------------------------------
+
+    def test_the_create_edit_section_file_split_is_a_finding(self):
+        """The instance that motivated the layer is red until IM-342 lands:
+        with its waiver removed, the lint names it."""
+        registry = self.registry()
+        key = "grammar-split:--replace-file+--set-section-file"
+        registry["waivers"] = [w for w in registry["waivers"]
+                               if w["key"] != key]
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn(key, keys_of(unwaived))
+
+    # -- semantic-uniformity -------------------------------------------------
+
+    def test_same_tuple_different_grammar_fails(self):
+        registry = self.registry()
+        self.retuple(registry, "note-date", "closing-note", "fused")
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn("grammar-split:--date+--reason", keys_of(unwaived))
+
+    def test_same_tuple_same_grammar_is_a_spelling_split(self):
+        registry = self.registry()
+        self.retuple(registry, "note-date", "closing-note", "plain")
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn("spelling-split:--date+--reason", keys_of(unwaived))
+
+    def test_different_source_is_a_different_operation(self):
+        """--append and --append-file share operation and target; the
+        source axis is what keeps them one concept each, not a split."""
+        unwaived, waived = self.lint()
+        every = keys_of(unwaived) | {f.key for f, _ in waived}
+        self.assertFalse(any("--append+--append-file" in k for k in every))
+
+    def test_licensed_split_is_silent(self):
+        registry = self.registry()
+        self.retuple(registry, "note-date", "closing-note", "fused")
+        registry["semantics"]["licenses"].append({
+            "concepts": ["note-date", "closing-note"],
+            "licensed_by": "surface.semantic-uniformity",
+            "reason": "fixture"})
+        unwaived, _ = self.lint(registry=registry)
+        self.assertFalse(any("--date+--reason" in k
+                             for k in keys_of(unwaived)))
+
+    def test_licence_must_cite_a_real_requirement(self):
+        registry = self.registry()
+        self.retuple(registry, "note-date", "closing-note", "fused")
+        registry["semantics"]["licenses"].append({
+            "concepts": ["note-date", "closing-note"],
+            "licensed_by": "no.such-key", "reason": "fixture"})
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn("unknown-license:--date+--reason:no.such-key",
+                      keys_of(unwaived))
+
+    def test_converged_licence_must_be_dropped_and_cannot_be_waived(self):
+        registry = self.registry()
+        registry["semantics"]["licenses"].append({
+            "concepts": ["note-date", "closing-note"],
+            "licensed_by": "surface.semantic-uniformity",
+            "reason": "fixture: covers no split"})
+        key = "obsolete-semantic-license:--date+--reason"
+        registry["waivers"].append(fixture_waiver(
+            key=key, clause=surface_lint.SEMANTIC_CLAUSE))
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn(key, keys_of(unwaived))
+
+    # -- semantic-declarations -----------------------------------------------
+
+    def test_missing_semantic_field_fails_unwaivably(self):
+        registry = self.registry()
+        del registry["concepts"]["note-date"]["grammar"]
+        registry["waivers"].append(fixture_waiver(
+            key="semantic-fields:note-date",
+            clause=surface_lint.SEMANTIC_CLAUSE))
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn("semantic-fields:note-date", keys_of(unwaived))
+
+    def test_missing_nearest_justification_fails_unwaivably(self):
+        registry = self.registry()
+        registry["concepts"]["note-date"]["nearest"] = {
+            "concept": "closing-note", "why": "  "}
+        registry["waivers"].append(fixture_waiver(
+            key="nearest-concept:note-date",
+            clause=surface_lint.SEMANTIC_CLAUSE))
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn("nearest-concept:note-date", keys_of(unwaived))
+
+    def test_first_of_its_operation_is_a_valid_justification(self):
+        registry = self.registry()
+        registry["concepts"]["note-date"]["nearest"] = {
+            "concept": None, "why": "none -- first of its operation"}
+        unwaived, _ = self.lint(registry=registry)
+        self.assertNotIn("nearest-concept:note-date", keys_of(unwaived))
+
+    def test_every_committed_concept_declares_semantics(self):
+        for cid, concept in self.base_registry["concepts"].items():
+            for field, _ in surface_lint.SEMANTIC_FIELDS:
+                self.assertTrue(concept.get(field), f"{cid} lacks {field}")
+            self.assertTrue(concept["nearest"]["why"].strip(), cid)
+
+    # -- verb-parity ----------------------------------------------------------
+
+    def drop_flag(self, manifest, verb_path, name):
+        entry = verb(manifest, verb_path)
+        entry["flags"] = [f for f in entry["flags"]
+                          if name not in f["names"]]
+        return manifest
+
+    def test_missing_sibling_operation_fails(self):
+        """create loses its only set/section-content/file operation, so
+        edit's --replace-file has no sibling there."""
+        manifest = self.drop_flag(self.manifest(), "issue create",
+                                  "--set-section-file")
+        registry = self.registry()
+        registry["flags"].pop("--set-section-file")
+        registry["concepts"].pop("section-seed-file")
+        registry["waivers"] = [w for w in registry["waivers"]
+                               if "--set-section-file" not in w["key"]]
+        unwaived, _ = self.lint(manifest=manifest, registry=registry)
+        self.assertIn("verb-parity:--replace-file@issue create",
+                      keys_of(unwaived))
+
+    def test_parity_is_by_operation_not_by_concept(self):
+        """create's --set-section-file satisfies parity for edit's
+        --replace-file: the grammars differ (a separate finding), but the
+        operation exists on both siblings."""
+        unwaived, waived = self.lint()
+        every = keys_of(unwaived) | {f.key for f, _ in waived}
+        self.assertNotIn("verb-parity:--replace-file@issue create", every)
+        self.assertNotIn("verb-parity:--set-section-file@issue edit", every)
+
+    def test_modifiers_and_selectors_take_no_part_in_parity(self):
+        unwaived, waived = self.lint()
+        every = keys_of(unwaived) | {f.key for f, _ in waived}
+        for name in ("--section", "--after", "--body", "--kind"):
+            self.assertNotIn(f"verb-parity:{name}@issue create", every)
+
+    def test_new_family_with_a_gap_fails(self):
+        registry = self.registry()
+        registry["semantics"]["families"].append({
+            "name": "fixture-lease", "verbs": ["issue start",
+                                                "issue transition"],
+            "targets": ["lease"], "decided_by": FIXTURE_ISSUE})
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn("verb-parity:--renew@issue start", keys_of(unwaived))
+
+    def test_parity_exemption_silences_and_is_shrink_only(self):
+        registry = self.registry()
+        exempt = registry["semantics"]["parity_exemptions"]
+        self.assertTrue(any(e["concept"] == "remove-dep" for e in exempt))
+        unwaived, waived = self.lint(registry=registry)
+        every = keys_of(unwaived) | {f.key for f, _ in waived}
+        self.assertNotIn("verb-parity:--remove-dep@issue create", every)
+
+        # create gains the operation: the exemption is obsolete.
+        registry["concepts"]["section-seed"].update(
+            operation="remove", target="dep-edge", source="inline")
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn("obsolete-parity-exemption:--remove-dep@issue create",
+                      keys_of(unwaived))
+
+    def test_exemption_for_no_obligation_is_unreachable(self):
+        registry = self.registry()
+        registry["semantics"]["parity_exemptions"].append({
+            "family": "authoring", "verb": "issue create",
+            "concept": "json-output", "reason": "fixture",
+            "decided_by": FIXTURE_ISSUE})
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn(
+            "unreachable-parity-exemption:authoring:json-output@issue create",
+            keys_of(unwaived))
+
+    def test_family_naming_a_retired_verb_fails(self):
+        registry = self.registry()
+        registry["semantics"]["families"][0]["verbs"].append("issue nope")
+        unwaived, _ = self.lint(registry=registry)
+        self.assertIn("obsolete-family-verb:authoring:issue nope",
+                      keys_of(unwaived))
+
+    def test_family_and_exemption_decisions_need_a_real_issue(self):
+        registry = self.registry()
+        registry["semantics"]["families"][0]["decided_by"] = FIXTURE_ISSUE
+        unwaived, _ = self.lint(
+            registry=registry,
+            issue_status=lambda i: None if i == FIXTURE_ISSUE else "open")
+        self.assertIn("unknown-exemption-decision:family:authoring",
+                      keys_of(unwaived))
+
+    # -- registry integrity ---------------------------------------------------
+
+    def assertRefused(self, registry, needle):
+        with self.assertRaises(surface_lint.LintError) as ctx:
+            surface_lint.validate_registry(registry)
+        self.assertIn(needle, str(ctx.exception))
+
+    def test_semantics_block_required(self):
+        registry = self.registry()
+        del registry["semantics"]
+        self.assertRefused(registry, "no `semantics` block")
+
+    def test_value_outside_the_vocabulary_refused(self):
+        registry = self.registry()
+        registry["concepts"]["note-date"]["operation"] = "seed"
+        self.assertRefused(registry, "not in the `semantics` operations")
+
+    def test_nearest_naming_itself_refused(self):
+        registry = self.registry()
+        registry["concepts"]["note-date"]["nearest"]["concept"] = "note-date"
+        self.assertRefused(registry, "not another registered concept")
+
+    def test_family_without_a_decision_refused(self):
+        registry = self.registry()
+        del registry["semantics"]["families"][0]["decided_by"]
+        self.assertRefused(registry, "declares no decided_by")
+
+    def test_parity_exemption_without_a_decision_refused(self):
+        registry = self.registry()
+        del registry["semantics"]["parity_exemptions"][0]["decided_by"]
+        self.assertRefused(registry, "declares no decided_by")
+
+    def test_licence_naming_one_concept_refused(self):
+        registry = self.registry()
+        registry["semantics"]["licenses"].append({
+            "concepts": ["note-date", "note-date"],
+            "licensed_by": "surface.semantic-uniformity", "reason": "x"})
+        self.assertRefused(registry, "exactly two registered concepts")
 
 
 class ExemptionProvenanceTests(unittest.TestCase):
@@ -949,10 +1213,10 @@ class RegistryIntegrityTests(unittest.TestCase):
 class ClausePartitionTests(unittest.TestCase):
     """Every `surface.*` clause is either checked here or declared unchecked.
 
-    The point is that the gap between the twelve adopted clauses and what
+    The point is that the gap between the adopted clauses and what
     is mechanically enforced stays visible. A clause that is neither
     enforced nor listed in the registry's `unenforced` table fails, so a
-    thirteenth clause cannot be adopted and then quietly go unchecked --
+    new clause cannot be adopted and then quietly go unchecked --
     and the enforced set is OBSERVED from the findings the checks actually
     emit, never read from a hand-kept list of which checks exist.
     """
@@ -988,6 +1252,14 @@ class ClausePartitionTests(unittest.TestCase):
         registry["positionals"].append({
             "verb": "issue search", "dest": "query",
             "concept": "status-filter"})
+        more, _ = surface_lint.lint(self.manifest, registry,
+                                    req_keys=self.req_keys)
+        for finding in more:
+            clauses.add(finding.clause)
+        # semantic-uniformity loses its live instances as IM-342 / IM-362
+        # land, so provoke a declaration gap the same way.
+        registry = copy.deepcopy(self.registry)
+        del registry["concepts"]["note-date"]["grammar"]
         more, _ = surface_lint.lint(self.manifest, registry,
                                     req_keys=self.req_keys)
         for finding in more:

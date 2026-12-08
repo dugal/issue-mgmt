@@ -193,6 +193,7 @@ class AmbientFieldFixture(unittest.TestCase):
         cls.project = cls.tmp / "project"
         cls.project.mkdir()
         cls.measured = {}
+        cls._make_brew_stub()
 
         cls._run(["admin", "init-store", "--store", str(cls.store),
                   "--non-interactive"])
@@ -257,6 +258,31 @@ class AmbientFieldFixture(unittest.TestCase):
         cls._git(cls.store, "commit", "--quiet",
                  "--date", FIXTURE_COMMIT_DATE, "-m", "fixture store")
         del head
+
+    @classmethod
+    def _make_brew_stub(cls):
+        """A stub `brew` whose prefix serves THIS tree's `share/issue-mgmt`.
+
+        `admin install-skills` reads `<brew --prefix>/share/issue-mgmt/`.
+        Without a stub, its recipe depended on the host: on a machine with no
+        Homebrew it refused (`missing-dependency`) and emitted no JSON, and on
+        a machine with issue-mgmt installed it measured the INSTALLED
+        release's skills rather than the branch's (IM-353). The stub is first
+        on PATH, so the host's own brew is never consulted.
+        """
+        prefix = cls.tmp / "brew-prefix"
+        (prefix / "bin").mkdir(parents=True)
+        (prefix / "share").mkdir()
+        (prefix / "share" / "issue-mgmt").symlink_to(
+            REPO_ROOT / "share" / "issue-mgmt")
+        stub = prefix / "bin" / "brew"
+        stub.write_text(
+            "#!/bin/sh\n"
+            f'[ "$1" = "--prefix" ] && echo "{prefix}" && exit 0\n'
+            "exit 1\n",
+            encoding="utf-8")
+        stub.chmod(0o755)
+        cls.brew_prefix = prefix
 
     @classmethod
     def _make_legacy_project(cls):
@@ -337,6 +363,8 @@ class AmbientFieldFixture(unittest.TestCase):
         env = dict(os.environ)
         env["HOME"] = str(cls.home)
         env["ISSUE_STORE_ROOT"] = str(cls.store)
+        env["PATH"] = os.pathsep.join(
+            [str(cls.brew_prefix / "bin"), env.get("PATH", "")])
         env["GIT_AUTHOR_NAME"] = env["GIT_COMMITTER_NAME"] = FIXTURE_NAME
         env["GIT_AUTHOR_EMAIL"] = env["GIT_COMMITTER_EMAIL"] = FIXTURE_EMAIL
         env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = FIXTURE_COMMIT_DATE
@@ -426,6 +454,24 @@ class AmbientFieldDeclarationTests(AmbientFieldFixture):
                             f"(exit {run['exit']}): "
                             f"stdout={run['stdout'][:120]!r} "
                             f"stderr={run['stderr'].strip()[:200]!r}")
+
+    def test_install_skills_recipe_measures_this_trees_skills(self):
+        """The install-skills recipe runs the success path on THIS tree.
+
+        Guards IM-353: the recipe must not depend on the host's Homebrew,
+        either by refusing without it or by reading an installed release.
+        """
+        (run,) = self.measured["issue admin install-skills"]
+        self.assertEqual(run["exit"], 0, run["stderr"])
+        doc = json.loads(run["stdout"])
+        self.assertEqual(
+            Path(doc["source"]),
+            self.brew_prefix / "share" / "issue-mgmt" / "skills")
+        shipped = sorted(
+            p.stem for p in (REPO_ROOT / "share" / "issue-mgmt" / "skills")
+            .glob("*.md"))
+        self.assertEqual(sorted(s["name"] for s in doc["installed"]),
+                         shipped)
 
     def test_measured_ambient_fields_are_declared(self):
         """The IM-262 bug: an ambient value reaching --json undeclared."""

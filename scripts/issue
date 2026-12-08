@@ -29,6 +29,7 @@ sys.path.insert(0, str(REPO_ROOT / "lib"))
 
 import cli  # noqa: E402
 import errors  # noqa: E402
+import idresolve  # noqa: E402
 from cli import common  # noqa: E402
 
 HISTORY_SUMMARY = "read-only git archaeology over the issue store"
@@ -137,6 +138,10 @@ def main(argv=None):
         print(common.VERSION)
         return 0
 
+    # IM-225: a bare issue-id as the first token (`issue IM-042`) is `issue show`.
+    if idresolve.ID_RE.match(argv[0].upper()):
+        argv = ["show"] + list(argv)
+
     parser, _history, _admin = build_parser(groups)
     # IM-260: `unrecognized arguments` is reported by the TOP-LEVEL parser
     # (parse_args collects subcommand extras upward), so a converted verb's
@@ -146,7 +151,9 @@ def main(argv=None):
     # and unknown verbs keep argparse's prose exit unchanged.
     target = _targeted_module(groups, argv)
     if getattr(target, "SURFACE_STRUCTURED_ERRORS", "") == "converted":
-        common.structured_parser_errors(parser)
+        common.structured_parser_errors(
+            parser, refine=getattr(target, "refine_usage_error", None),
+            argv=argv)
     try:
         args = parser.parse_args(argv)
         run = getattr(args, "_run", None)

@@ -62,7 +62,7 @@ Two ergonomics landed alongside this sheet. Confirm the exact behavior with
   ```
 
 - **Multi-value filters take either form.** `--prefix`, `--status`,
-  `--type`, and `--parent` are repeatable AND comma-separated on every verb that offers
+  `--type`, `--parent`, and `--references` are repeatable AND comma-separated on every verb that offers
   them, and mixing the two in one invocation resolves to the union. A
   repeated occurrence accumulates; it never silently replaces the previous
   one.
@@ -98,7 +98,7 @@ its `/issue-*` Claude Code skill (or a note that it ships without one).
 ### start -- claim an issue and move it to in-progress
 - Replaces: editing `status:` and `branch:` frontmatter by hand; racing another session.
 - Example: `issue start IM-024 --branch phase-x --claim claude-w2`
-- Skill: `/issue-start` (also surfaces prior claims and runs the reaper)
+- Skill: `/issue-start` (also surfaces prior claims and runs the reaper). Its `--actor` (else `ISSUE_ACTOR`, else `claude-code-<ppid>`) names the claimant; pass the same `--actor` to `/issue-complete`, `/issue-cancel`, `/issue-block`, `/issue-edit`. Subagents share their parent's process, so each needs its own explicit actor.
 
 ### complete -- move an issue to done
 - Replaces: two hand transitions; an `open` issue passes through in-progress atomically.
@@ -165,6 +165,12 @@ its `/issue-*` Claude Code skill (or a note that it ships without one).
   phase (or any parent) with its status -- including members the parent does
   not block. `--parent` matches any parent-child edge, cross-prefix too, and
   is spelled the same on `search` and `ready`.
+- Inbound edges of any kind: `issue list --references IM-101` lists every issue
+  carrying an edge to IM-101 (`blocks`, `parent-child`, `related`,
+  `discovered-from`), each row naming the matching kind; `--references
+  related:IM-101` restricts to one kind. `--parent` is the `parent-child:` case.
+  `issue show IM-101` prints a derived "Referenced by" block of the same edges.
+  `issue dep list` stays outgoing-only; nothing is written to the target.
 - Skill: `/issue-list`
 
 ### index -- grouped-by-status board
@@ -175,7 +181,8 @@ its `/issue-*` Claude Code skill (or a note that it ships without one).
 ### ready -- the ready-to-claim set
 - Replaces: manually checking which open issues have all their `blocks` deps done.
 - Example: `issue ready --prefix IM --actor claude-w5`
-- `issue ready --parent IM-332` narrows the ready set to one phase's members.
+- `issue ready --parent IM-332` narrows the ready set to one phase's members;
+  `--references [KIND:]ID` narrows it to issues carrying an edge to ID.
 - Answers "what can I claim". For "why can I not claim X", add `--filtered all`
   (off by default, and never bounded by `--limit`).
 - Skill: none directly -- `/issue-start` consumes it opportunistically.
@@ -326,6 +333,9 @@ Two non-empty cases a caller must not read as a zero result:
   store. `--parent` holds the same rule: a malformed id, an id the store does
   not hold, or an empty list is exit 2 (`reason=bad-parent-id` /
   `unknown-parent` / `empty-parent-scope`), never an empty child set.
+  `--references` holds it too (`reason=bad-references-id` /
+  `unknown-references-kind` / `unknown-references-target` /
+  `empty-references-scope`).
 - A store that cannot be used -- none resolved, or a resolved root that is
   absent -- is a precondition failure (exit 1) carrying
   `error=precondition-failed reason=store-unresolvable`, not an empty result.

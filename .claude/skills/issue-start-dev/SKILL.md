@@ -24,7 +24,7 @@ This is one of the six workflow-side skills (create, start, complete, cancel, bl
 
 - `<id>` (required) -- full issue ID, e.g. `ABC-028`, `XYZ-035`.
 - `--branch <name>` (optional, recommended) -- branch name to record on the issue's `branch:` field. If omitted, the skill resolves `git branch --show-current` and passes that value through. Use `--branch ""` to explicitly clear an existing branch value.
-- `--actor <name>` (optional) -- claimant recorded in `claim.assignee` (matches `^[A-Za-z0-9._@-]{1,64}$`). Defaults to `claude-code-<ppid>` (see Session identity below).
+- `--actor <name>` (optional) -- claimant recorded in `claim.assignee` (matches `^[A-Za-z0-9._@-]{1,64}$`). Falls back to `$ISSUE_ACTOR`, then `claude-code-<ppid>` (see Session identity below). Pass the same actor to `/issue-complete-dev`, `/issue-cancel-dev`, `/issue-block-dev`, and `/issue-edit-dev` later, so they find this claim's recorded generation.
 - `--lease-ttl <seconds>` (optional) -- per-call override of the 3600s default lease TTL.
 
 ## Session identity and state
@@ -32,17 +32,24 @@ This is one of the six workflow-side skills (create, start, complete, cancel, bl
 All five state-consuming skills (`/issue-start-dev`, `/issue-complete-dev`, `/issue-cancel-dev`, `/issue-block-dev`, `/issue-edit-dev` on claim-guarded edits) share one canonical snippet for session identity and the session-state path:
 
 ```bash
-# $PPID inside a Claude Code Bash tool call is the PID of the Claude
-# main-loop process: stable across tool calls within one session,
-# distinct between concurrent sessions in the same worktree. Do NOT
-# use python3 os.getppid() -- each Bash tool call runs in a fresh
-# shell, so a python3 child's parent is that ephemeral shell, not
-# Claude.
-SESSION_STATE="$(git rev-parse --show-toplevel)/.claude/issue-mgmt-sessions/${PPID}.json"
-ACTOR="claude-code-${PPID}"
+# Session identity -- one snippet, shared by every state-consuming skill.
+# Actor: this skill's --actor value, then $ISSUE_ACTOR, then the default
+# claude-code-<ppid>. Subagents run inside their parent's process and
+# share its $PPID, so a subagent always passes --actor.
+ACTOR_ARG=""    # set to the --actor value when one was given
+ACTOR="${ACTOR_ARG:-${ISSUE_ACTOR:-claude-code-$PPID}}"
+# State is keyed by actor under the git common dir, so every worktree of
+# the repo (primary or linked) resolves the same file.
+COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir)"
+SESSION_STATE="$COMMON_DIR/issue-mgmt-sessions/$ACTOR.json"
 ```
 
-The state file is per worktree, gitignored, JSON shape:
+Why each part:
+
+- **Actor resolution order.** `--actor` comes first because it is the only mechanism that can differ between subagents of one session: subagents run in their parent's process, so they share its `$PPID` and its environment. The `claude-code-<ppid>` default is right for a top-level session, which is one actor; it is wrong for a subagent, which would collapse into its parent's identity (a same-actor re-claim is an exit-0 no-op, so siblings could not fence each other). `ISSUE_ACTOR` serves a process that owns its own environment, such as a separate terminal or a script.
+- **State under the git common dir.** The common dir is shared by the primary working tree and every linked worktree, so a claim recorded from one tree supplies `--claim-generation` to a completion run from another, and removing a worktree cannot take the record with it. Keying the file by actor keeps two actors in one process from overwriting each other's records.
+
+The state file lives inside git's own directory (never tracked), one per actor, JSON shape:
 
 ```json
 {
@@ -137,12 +144,13 @@ Always pass `--json` on the wrapped CLI calls. On a contract error stderr carrie
 /issue-start-dev ABC-028 --branch phase-1-example
 /issue-start-dev XYZ-035
 /issue-start-dev ABC-098 --actor claude-code-w2 --lease-ttl 7200
+/issue-start-dev ABC-099 --actor claude-code-4242.ABC-099   # a subagent's actor, named by its orchestrator
 ```
 
 ## Notes
 
 - Claimable source states: `open`, plus an `in-progress` issue whose claim is absent or expired. `blocked`, `done`, and `cancelled` are exit 7; use `/issue-block-dev --unblock` or reopen first.
-- NO renew loop: the skill does not set up periodic background renewal. Long-running sessions renew manually with `issue transition <id> --renew --claim-generation <N>`.
+- NO renew loop: the skill does not set up periodic background renewal. Long-running sessions renew manually with `issue transition <id> --renew --claim-generation <N>`; an orchestrator renews each subagent's claim when it checks on that subagent.
 - NO auto-release on session exit: an abandoned claim expires at `lease_until` and the next `/issue-start-dev` in the prefix reaps it.
 - `issue ready` computes the ready set natively from store frontmatter -- no external index or engine precondition; use it directly for suggestions.
 - The `branch:` field is free-form in Phase 1; future enforcement is deferred to Phase 2.

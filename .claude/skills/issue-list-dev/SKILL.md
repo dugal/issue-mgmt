@@ -15,7 +15,7 @@ Wraps the CLI subcommand that will be exposed as MCP tool `issue.list` in Phase 
 ## Invocation
 
 ```
-/issue-list-dev [--prefix PFX[,PFX...]] [--status S[,S...]] [--type T[,T...]] [--parent ID[,ID...]] [--json]
+/issue-list-dev [--prefix PFX[,PFX...]] [--status S[,S...]] [--type T[,T...]] [--parent ID[,ID...]] [--references [KIND:]ID[,...]] [--json]
 ```
 
 ## Parameters
@@ -24,6 +24,7 @@ Wraps the CLI subcommand that will be exposed as MCP tool `issue.list` in Phase 
 - `--status S[,S...]` (optional) -- one or more of `open`, `in-progress`, `blocked`, `done`, `cancelled`.
 - `--type T[,T...]` (optional) -- one or more of `bug`, `feature`, `chore`, `spike`, `decision`, `phase`.
 - `--parent ID[,ID...]` (optional) -- only issues carrying a parent-child edge to one of these issues (cross-prefix; a multi-parent issue matches each parent). The whole-phase view: `--parent <phase id>` lists every member, including ones the parent does not block. An id the store does not hold is exit 2 (`reason=unknown-parent`), not an empty result.
+- `--references [KIND:]ID[,...]` (optional) -- only issues carrying an edge to one of these issues; a bare `ID` matches any of the four kinds, `KIND:ID` only that kind (`blocks`, `parent-child`, `related`, `discovered-from`). Cross-prefix. Each row names the matching kind(s) (a fifth TSV column; a `references` list of `{to, type}` under `--json`). Empty list, malformed id, unknown kind, or an id the store does not hold is exit 2 (`reason=empty-references-scope` / `bad-references-id` / `unknown-references-kind` / `unknown-references-target`).
 - `--json` (optional) -- emit structured per-issue records.
 
 If no filters are supplied, every issue in scope is listed.

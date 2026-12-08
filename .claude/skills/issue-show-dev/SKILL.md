@@ -72,6 +72,8 @@ When no `--section` is given, `sections_requested` and `sections` are omitted an
 
 Multi-id: a top-level JSON array of the single-id object. Failure entries collapse to `{"id": ..., "error": "...", "store": ...}`.
 
+A whole-issue read (no `--section`, `--frontmatter`, or `--no-body`) also prints two derived blocks after the body. "## Children (derived)" lists issues carrying a `parent-child` edge to the shown issue (id, status, title; cross-prefix; sorted by id; omitted when empty), and `--json` always carries `children` as a list of `{id, status, title}`. Then a "## Referenced by" block after the body -- issues carrying a `related` / `blocks` / `discovered-from` edge to the shown issue (kind, id, status, title; cross-prefix; sorted by kind then id; omitted from human output when empty) -- and `--json` always carries `referenced_by` as a list of `{id, type, status, title}` (possibly empty). `--section` / `--frontmatter` / `--no-body` carry neither. A multi-id batch shares one store scan.
+
 No object carries a file path. In store mode the issue is `<store>/<PREFIX>/<id>.md`; in legacy mode `store` is the `.issues/` directory and the issue is `<store>/<id>.md`.
 
 ## Error semantics

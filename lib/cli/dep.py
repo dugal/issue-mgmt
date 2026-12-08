@@ -106,9 +106,64 @@ def register(subparsers):
     common.add_lock_timeout_flag(p, default=backend.DEFAULT_LOCK_TIMEOUT)
     common.add_store_flag(p)
     common.add_version_flag(p)
-    common.structured_parser_errors(p)
+    common.structured_parser_errors(p, refine=refine_usage_error)
     p.set_defaults(_run=run)
     return p
+
+
+_SUBCOMMANDS = ("add", "remove", "list")
+_FORM = ("issue dep add ID KIND:TARGET | issue dep remove ID KIND:TARGET | "
+         "issue dep list ID")
+# Flag spellings agents guess for the subcommand / target (design
+# docs/design/flag-vocabulary-review.md R2).
+_GUESSED_FLAGS = {"--add": "add", "--remove": "remove", "--rm": "remove",
+                  "--list": "list", "--to": None, "--target": None}
+
+
+_VALUE_FLAGS = ("--dep-note", "--kind", "--store", "--lock-timeout")
+
+
+def _separate_kind(message, argv):
+    """`dep add|remove ID KIND TARGET`: KIND given as its own token."""
+    if not argv or argv[0] != "dep":
+        return None
+    pos, skip = [], False
+    for tok in argv[1:]:
+        if skip:
+            skip = False
+        elif tok in _VALUE_FLAGS:
+            skip = True
+        elif not tok.startswith("-"):
+            pos.append(tok)
+    if (len(pos) >= 4 and pos[0] in ("add", "remove")
+            and pos[2] in deps.IM_DEP_KINDS and pos[3] in message):
+        return errors.UsageError(
+            f"dependency kind and target are one operand: use KIND:TARGET, "
+            f"e.g. `issue dep {pos[0]} {pos[1]} {pos[2]}:{pos[3]}` "
+            f"(forms: {_FORM})",
+            reason="dep-wrong-shape", flag=pos[2])
+    return None
+
+
+def refine_usage_error(message, argv=None):
+    """Return a targeted UsageError for a guessed-flag argparse refusal.
+
+    The dispatcher hands every argparse refusal of this verb here (see
+    `common.structured_parser_errors`); None means "not a known wrong shape".
+    """
+    found = _separate_kind(message, argv)
+    if found:
+        return found
+    for tok in message.replace(":", " ").split():
+        if tok in _GUESSED_FLAGS:
+            sub = _GUESSED_FLAGS[tok]
+            ex = ("issue dep list ID" if sub == "list" else
+                  f"issue dep {sub or 'add'} ID KIND:TARGET")
+            return errors.UsageError(
+                f"`{tok}` is not a flag of `issue dep`: the subcommand "
+                f"and edge are positional, e.g. `{ex}` (forms: {_FORM})",
+                reason="dep-wrong-shape", flag=tok)
+    return None
 
 
 def _store_commit_error(e):
@@ -254,7 +309,18 @@ def run(args) -> int:
                               reason="missing-subcommand"),
             prog=PROG, json_mode=args.json_mode)
         return 2
-    if args.command not in ("add", "remove", "list"):
+    if (args.command not in _SUBCOMMANDS and args.issue_id in _SUBCOMMANDS):
+        sub = args.issue_id
+        rest = " KIND:TARGET" if sub != "list" else ""
+        common.emit_error(
+            errors.UsageError(
+                f"subcommand must come before the ID: use "
+                f"`issue dep {sub} {args.command}{rest}`, not "
+                f"`issue dep {args.command} {sub}`",
+                reason="dep-wrong-shape", subcommand=sub),
+            prog=PROG, json_mode=args.json_mode)
+        return 2
+    if args.command not in _SUBCOMMANDS:
         common.emit_error(
             errors.UsageError(
                 f"unknown subcommand {args.command!r} "

@@ -83,5 +83,5 @@ List an issue's edges:
 ## Notes
 
 - Only the four dependency kinds are valid; a `KIND` outside them exits 2.
-- Reverse queries ("what is blocked by X") are not supported by `list` by design -- use `issue ready` for the ready-set rather than expecting `list` to show inbound edges. For a parent's children (the inbound parent-child edges), use `issue list --parent <id>`.
+- `list` shows only this issue's own outgoing edges, by design; no edge is ever written to the target. For inbound edges: `issue list --references [KIND:]<id>` finds every issue carrying an edge to `<id>` (any kind, or one), `issue list --parent <id>` is the parent-child case, and `issue show <id>` prints a derived "Referenced by" block of related / blocks / discovered-from edges pointing at it.
 - For frontmatter scalar fields use `/issue-edit`; for body sections use `/issue-edit` or `/issue-note`. This skill is exclusively for `depends_on` edges.

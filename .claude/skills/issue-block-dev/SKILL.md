@@ -19,13 +19,13 @@ This is one of the six workflow-side skills (create, start, complete, cancel, bl
 Block:
 
 ```
-/issue-block-dev <id> --reason "<text>"
+/issue-block-dev <id> --reason "<text>" [--actor <name>]
 ```
 
 Unblock (transition back to `open` or `in-progress`):
 
 ```
-/issue-block-dev <id> --unblock [--to open|in-progress] [--reason "<text>"]
+/issue-block-dev <id> --unblock [--to open|in-progress] [--reason "<text>"] [--actor <name>]
 ```
 
 ## Parameters
@@ -34,13 +34,23 @@ Unblock (transition back to `open` or `in-progress`):
 - `--reason "<text>"` (required when blocking) -- one-line explanation of the blocker; recorded in `## Implementation Notes`. Optional but recommended when unblocking.
 - `--unblock` (optional) -- invert the operation: transition out of `blocked`.
 - `--to <state>` (optional, default `in-progress`) -- the active state to land in when unblocking. Must be `open` or `in-progress`.
+- `--actor <name>` (optional) -- the actor `/issue-start-dev` claimed under; its recorded claim generation guards this call. Falls back to `$ISSUE_ACTOR`, then `claude-code-<ppid>` (canonical session-identity snippet below). An orchestrator acting for a subagent, or a subagent itself, always passes it: subagents share their parent's `$PPID`.
 
 ## How it works
 
 First read the claim generation recorded by `/issue-start-dev` from the session-state file (canonical session-identity snippet -- see `/issue-start-dev` "Session identity and state"):
 
 ```bash
-SESSION_STATE="$(git rev-parse --show-toplevel)/.claude/issue-mgmt-sessions/${PPID}.json"
+# Session identity -- one snippet, shared by every state-consuming skill.
+# Actor: this skill's --actor value, then $ISSUE_ACTOR, then the default
+# claude-code-<ppid>. Subagents run inside their parent's process and
+# share its $PPID, so a subagent always passes --actor.
+ACTOR_ARG=""    # set to the --actor value when one was given
+ACTOR="${ACTOR_ARG:-${ISSUE_ACTOR:-claude-code-$PPID}}"
+# State is keyed by actor under the git common dir, so every worktree of
+# the repo (primary or linked) resolves the same file.
+COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir)"
+SESSION_STATE="$COMMON_DIR/issue-mgmt-sessions/$ACTOR.json"
 GEN=$(python3 - "$SESSION_STATE" "<id>" <<'PY'
 import json, sys
 try:

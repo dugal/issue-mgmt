@@ -23,6 +23,7 @@ import frontmatter  # noqa: E402  (lib/ is on sys.path via the entrypoint)
 import jsonfields  # noqa: E402
 import idresolve  # noqa: E402
 import backend  # noqa: E402
+import inbound  # noqa: E402
 
 from . import common
 
@@ -48,7 +49,8 @@ SURFACE_STRUCTURED_ERRORS = "converted"
 # field is simply omitted from that object's projection.
 VALID_JSON_FIELDS = (
     "id", "store", "advisory", "frontmatter",
-    "sections_requested", "sections", "full_text", "error",
+    "sections_requested", "sections", "full_text", "children",
+    "referenced_by", "error",
 )
 
 _DESCRIPTION = """\
@@ -251,9 +253,53 @@ def render_one_json(
     return obj
 
 
+def referenced_by(issue_id, records):
+    """Derived Referenced by rows for `issue_id` from one store scan:
+    related / blocks / discovered-from edges pointing at it (IM-354)."""
+    target = idresolve.canonicalize_target(issue_id, None) or issue_id
+    return [
+        {"id": rid, "type": kind, "status": status, "title": title}
+        for rid, kind, status, title
+        in inbound.inbound(records, target, inbound.REFERENCE_KINDS)
+    ]
+
+
+def render_referenced_by_text(rows):
+    if not rows:
+        return ""
+    width = max(len(r["id"]) for r in rows)
+    kwidth = max(len(r["type"]) for r in rows)
+    lines = ["", "## Referenced by", ""]
+    for r in rows:
+        lines.append("- %-*s  %-*s [%s] %s" % (
+            kwidth, r["type"], width, r["id"], r["status"], r["title"]))
+    return "\n".join(lines) + "\n"
+
+
+def children(issue_id, records):
+    """Derived Children rows for `issue_id` from the same store scan:
+    parent-child edges pointing at it, sorted by canonical id (IM-348).
+    The same matcher serves --parent and the closed-phase guard."""
+    target = idresolve.canonicalize_target(issue_id, None) or issue_id
+    return [
+        {"id": rid, "status": status, "title": title}
+        for rid, _kind, status, title
+        in inbound.inbound(records, target, (inbound.PARENT_KIND,))
+    ]
+
+
+def render_children_text(rows):
+    if not rows:
+        return ""
+    lines = ["", "## Children (derived)", ""]
+    lines += ["- %s [%s] %s" % (r["id"], r["status"], r["title"])
+              for r in rows]
+    return "\n".join(lines) + "\n"
+
+
 def process_one(
     issue_id, be,
-    sections, want_frontmatter, no_body, json_mode,
+    sections, want_frontmatter, no_body, json_mode, records=None,
 ):
     """Render one id. Returns (True, payload) or (False, ContractError).
 
@@ -300,11 +346,22 @@ def process_one(
                 issue_id, store_label, fm_lines, body_text,
                 sections, want_frontmatter, no_body,
             )
+            if records is not None:
+                payload["children"] = children(issue_id, records)
+                payload["referenced_by"] = referenced_by(issue_id, records)
         else:
             payload = render_one_text(
                 issue_id, store_label, fm_lines, body_text,
                 sections, want_frontmatter, no_body,
             )
+            if records is not None:
+                block = (render_children_text(children(issue_id, records))
+                         + render_referenced_by_text(
+                             referenced_by(issue_id, records)))
+                if block:
+                    if not payload.endswith("\n"):
+                        payload += "\n"
+                    payload += block
     except IdError as e:
         return False, errors.NotFoundError(
             str(e), id=issue_id, section=e.section,
@@ -370,6 +427,13 @@ def run(args) -> int:
                 out["advisory"] = advisory
         return out
 
+    # The derived blocks belong to the whole-issue view only; --section /
+    # --frontmatter / --no-body select a part of the file. One store scan
+    # serves the whole batch (IM-354).
+    records = None
+    if not (args.sections or args.want_frontmatter or args.no_body):
+        records = list(be.list())
+
     if json_mode:
         try:
             fields = jsonfields.parse_fields(
@@ -387,7 +451,7 @@ def run(args) -> int:
             ok, payload = process_one(
                 issue_id, be,
                 args.sections, args.want_frontmatter, args.no_body,
-                json_mode=True,
+                json_mode=True, records=records,
             )
             if ok:
                 results.append(jsonfields.project_object(
@@ -414,7 +478,7 @@ def run(args) -> int:
         ok, payload = process_one(
             issue_id, be,
             args.sections, args.want_frontmatter, args.no_body,
-            json_mode=False,
+            json_mode=False, records=records,
         )
         if ok:
             if multi:

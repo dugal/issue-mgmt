@@ -2,6 +2,119 @@
 
 ## [Unreleased]
 
+## [v3.12.0] - 2026-12-08
+
+### Added
+- `docs/usage-patterns.md` Pattern 3 (provisional): one host session
+  orchestrating docker-dev-env sandboxed sessions, one container per member.
+  The host keeps every claim, review, merge, and completion; each sandbox
+  implements one member from an inlined prompt and delivers a Gitea PR into
+  the phase branch. Covers which members fit, the branch layout, the known
+  gaps (no store inside, Linux not macOS, host-only checks), a paste-ready
+  orchestrator block, and the per-run prompt template. `docs/plan.md`
+  Session Start gains the "start next in sandboxes" phrasing (IM-350)
+- Pattern 3 is now supported, revised from a two-stage pilot. The host
+  briefs each run with release-mgmt's `dispatch-issues` (its test command
+  declared in `.publish.yaml`'s `dispatch:` block) and lands each PR with
+  `land-issues`, which also completes the issue as a write fenced by the
+  host's claim. Phase members land without the operator; anything reaching
+  `main` passes the operator's main-landing gate. The doc adds a preflight
+  with a container baseline, a "who lands what" table, a prompt addendum,
+  the combined-branch test, and the known gaps (IM-351). A third stage
+  added the steps for sending a held member back, a fit check requiring
+  acceptance criteria and an outcome-stated Summary, and an addendum line
+  stating the project's design rules with an instruction to stop at a rule
+  conflict (IM-358)
+- `issue <ID>` (a bare issue id as the first word) runs `issue show <ID>`.
+  Any flags after the id pass through to `show`, and the id is matched
+  case-insensitively; no verb name has the shape of an id, so every verb
+  behaves as before (IM-225)
+- `issue show` prints a derived Children block after the issue body: every
+  issue carrying a `parent-child` edge to the shown issue (id, status,
+  title), across every prefix, omitted when empty. Whole-issue `--json`
+  always carries a `children` list; `--section`, `--frontmatter`, and
+  `--no-body` carry neither block nor key (IM-348)
+- `--references [KIND:]ID[,...]` on `issue list`, `issue search`, and
+  `issue ready` finds issues carrying an edge to the named issues, for any
+  edge kind or one named kind, so a `related`, `blocks`, or
+  `discovered-from` edge is now visible from its target. Rows name the
+  matching kind, and `--json` rows carry a `references` list when the flag
+  is given. `issue show` gains a matching Referenced by block and a
+  `referenced_by` JSON key. `--parent` output is unchanged and runs through
+  the same matcher as the new views (IM-354)
+- The surface lint checks what each flag does, not only what it is
+  called. Every concept in `docs/cli-vocabulary.json` (schema 2) declares
+  an operation, target, source, and grammar, drawn from closed vocabularies,
+  plus its nearest existing concept and why it differs. Three new checks
+  enforce the new `surface.semantic-uniformity` clause:
+  `semantic-declarations` (a missing declaration fails and cannot be
+  waived), `semantic-uniformity` (one operation registered under two
+  grammars or two spellings fails unless a requirement licenses the
+  split), and `verb-parity` (an operation `issue edit` offers that
+  `issue create` lacks fails unless an exemption records why; the two
+  verbs are declared siblings). The backfill's 17 findings are waived to
+  IM-342 and IM-362, and `make surface-check` is green (IM-341)
+- `/issue-complete`, `/issue-cancel`, `/issue-block`, and `/issue-edit`
+  take `--actor`, as `/issue-start` already did. All five skills resolve the
+  actor the same way: `--actor`, then `ISSUE_ACTOR`, then
+  `claude-code-<ppid>`. Subagents of one Claude Code session share its
+  process, so the orchestrator can now give each subagent its own claim
+  identity, and siblings are fenced from each other (exit 4 on a held
+  claim) like separate sessions (IM-346)
+
+### Changed
+- `issue dep` explains its grammar when given a common wrong shape. A
+  guessed flag (`--add`, `--remove`, `--rm`, `--list`, `--to`, `--target`)
+  or the issue ID placed before the subcommand now exits 2 with
+  `reason=dep-wrong-shape` and names the positional form
+  (`issue dep add ID KIND:TARGET`); any other bad argument still reports
+  `reason=bad-arguments` (IM-224)
+- `issue dep add ID KIND TARGET`, with a space where the colon belongs,
+  now exits 2 with `reason=dep-wrong-shape` and shows the corrected
+  `KIND:TARGET` form instead of `unrecognized arguments` (IM-356)
+- The escaping-header refusal on `issue create` and `issue edit` names the
+  sibling-section remedy first, in each verb's own flags (`--set-section-file
+  NAME=PATH` on create, `--add-section NAME --body-file PATH` on edit), then
+  the demote-to-`###` remedy. The reason, exit code, and `--json` shape are
+  unchanged (IM-344)
+- The skills' session state moved from
+  `<worktree>/.claude/issue-mgmt-sessions/<ppid>.json` to
+  `.git/issue-mgmt-sessions/<actor>.json` in the git common dir. A claim
+  recorded from one worktree now supplies `--claim-generation` to a
+  completion run from any other worktree of the same repo (IM-346)
+- `docs/usage-patterns.md` Pattern 2 (one session orchestrating subagents)
+  is supported, no longer provisional. The orchestrator names a
+  per-subagent actor in each brief, claims and completes under it with
+  `/issue-start --actor` and `/issue-complete --actor`, and renews a
+  member's lease each time it checks on that member (IM-346)
+- `docs/requirements.md` is pruned to a per-capability intent doc: each
+  requirement is a short present-tense promise with no flag spellings,
+  module names, or rationale. Every requirement key is kept. The detail
+  the bullets used to carry moves to a new `docs/spec.md` section,
+  "Requirement detail and rationale" (IM-336)
+
+### Fixed
+- `tests/test_surface_ambient_fields.py` no longer depends on the host's
+  Homebrew. Its `admin install-skills` recipe failed on a machine without
+  `brew` (first seen in a docker-dev-env container), and on a machine with
+  issue-mgmt installed it measured the installed release's skills instead
+  of the branch's. The fixture now puts a stub `brew` first on `PATH` whose
+  prefix serves the tree's own `share/issue-mgmt/`, and a new test pins that
+  the recipe succeeds against exactly those skills (IM-353)
+- `tests/test_json_field_parity.py` passes on a machine with no global git
+  identity (first seen in a docker-dev-env container). Its fixture set an
+  identity only on the project repo, so the store's own commits behind
+  `issue create` failed silently and three tests saw no rows. The fixture
+  now pins `GIT_AUTHOR_*` / `GIT_COMMITTER_*` for every subprocess, which
+  covers the store too, and its setup commands fail loudly instead of
+  surfacing as a confusing downstream assertion (IM-352)
+
+### Upgrade notes
+- Run `issue admin install-skills` after upgrading. State files written by
+  the earlier skills are not migrated. A claim made before the upgrade
+  completes without the `--claim-generation` guard, with the skills' usual
+  one-line note (IM-346)
+
 ## [v3.11.0] - 2026-12-03
 
 ### Added

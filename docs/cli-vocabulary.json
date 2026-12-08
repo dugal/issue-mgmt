@@ -51,7 +51,15 @@
       "dests": [
         "add_dep"
       ],
+      "grammar": "fused",
       "meaning": "Author a dependency edge as KIND:TARGET.",
+      "nearest": {
+        "concept": "remove-dep",
+        "why": "the inverse operation on the same edge; adding writes one KIND:TARGET edge, removing retracts every edge to a target"
+      },
+      "operation": "add",
+      "source": "inline",
+      "target": "dep-edge",
       "value_space": "one/repeatable/scalar"
     },
     "add-section": {
@@ -59,7 +67,15 @@
       "dests": [
         "add_section"
       ],
+      "grammar": "plain",
       "meaning": "Add a new level-2 section.",
+      "nearest": {
+        "concept": "section-seed",
+        "why": "creates a new level-2 heading on an existing issue; section-seed sets content on create, where a missing section is appended as a side effect"
+      },
+      "operation": "add",
+      "source": "inline",
+      "target": "section",
       "value_space": "one/repeatable/scalar"
     },
     "all-projects": {
@@ -67,7 +83,15 @@
       "dests": [
         "do_all"
       ],
+      "grammar": "switch",
       "meaning": "Walk every project rather than the one resolved from cwd.",
+      "nearest": {
+        "concept": "prefix-scope",
+        "why": "widens to every project tree rather than naming prefixes"
+      },
+      "operation": "scope",
+      "source": "none",
+      "target": "project",
       "value_space": "none"
     },
     "body-append": {
@@ -75,7 +99,15 @@
       "dests": [
         "append"
       ],
+      "grammar": "selector+op",
       "meaning": "Append text to the anchored section.",
+      "nearest": {
+        "concept": "body-replace",
+        "why": "adds to the selected section's body instead of replacing it"
+      },
+      "operation": "append",
+      "source": "inline",
+      "target": "section-content",
       "value_space": "one/repeatable/scalar"
     },
     "body-append-file": {
@@ -83,7 +115,15 @@
       "dests": [
         "append_file"
       ],
+      "grammar": "selector+op",
       "meaning": "Append body text read from a file or stdin.",
+      "nearest": {
+        "concept": "body-append",
+        "why": "the file-source sibling of body-append"
+      },
+      "operation": "append",
+      "source": "file",
+      "target": "section-content",
       "value_space": "one/repeatable/scalar"
     },
     "body-prepend": {
@@ -91,7 +131,15 @@
       "dests": [
         "prepend"
       ],
+      "grammar": "selector+op",
       "meaning": "Prepend text to the anchored section.",
+      "nearest": {
+        "concept": "body-append",
+        "why": "inserts at the top of the selected section's body instead of the bottom"
+      },
+      "operation": "prepend",
+      "source": "inline",
+      "target": "section-content",
       "value_space": "one/repeatable/scalar"
     },
     "body-prepend-file": {
@@ -99,7 +147,15 @@
       "dests": [
         "prepend_file"
       ],
+      "grammar": "selector+op",
       "meaning": "Prepend body text read from a file or stdin.",
+      "nearest": {
+        "concept": "body-prepend",
+        "why": "the file-source sibling of body-prepend"
+      },
+      "operation": "prepend",
+      "source": "file",
+      "target": "section-content",
       "value_space": "one/repeatable/scalar"
     },
     "body-replace": {
@@ -107,7 +163,15 @@
       "dests": [
         "replace"
       ],
+      "grammar": "selector+op",
       "meaning": "Replace the anchored section's body.",
+      "nearest": {
+        "concept": "section-seed",
+        "why": "the same operation on edit in selector+op grammar; section-seed is the fused create spelling"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "section-content",
       "value_space": "one/repeatable/scalar"
     },
     "body-replace-file": {
@@ -115,7 +179,15 @@
       "dests": [
         "replace_file"
       ],
+      "grammar": "selector+op",
       "meaning": "Replace body text from a file or stdin.",
+      "nearest": {
+        "concept": "section-seed-file",
+        "why": "the same operation on edit in selector+op grammar; section-seed-file is the fused create spelling"
+      },
+      "operation": "set",
+      "source": "file",
+      "target": "section-content",
       "value_space": "one/repeatable/scalar"
     },
     "body-seed-file": {
@@ -123,7 +195,15 @@
       "dests": [
         "from_file"
       ],
+      "grammar": "plain",
       "meaning": "Use a file or stdin verbatim as the new issue body.",
+      "nearest": {
+        "concept": "whole-body-replace",
+        "why": "create's whole-body write from a file; whole-body-replace is edit's spelling of the same operation"
+      },
+      "operation": "set",
+      "source": "file",
+      "target": "body",
       "value_space": "one/single/scalar"
     },
     "body-suppress": {
@@ -131,7 +211,15 @@
       "dests": [
         "no_body"
       ],
+      "grammar": "switch",
       "meaning": "Omit the body from the rendering.",
+      "nearest": {
+        "concept": "frontmatter-only",
+        "why": "drops the body from a rendering; frontmatter-only keeps only the frontmatter"
+      },
+      "operation": "suppress",
+      "source": "none",
+      "target": "rendered-body",
       "value_space": "none"
     },
     "case-sensitive-match": {
@@ -139,7 +227,15 @@
       "dests": [
         "case_sensitive"
       ],
+      "grammar": "switch",
       "meaning": "Match the query case-sensitively.",
+      "nearest": {
+        "concept": "query-syntax",
+        "why": "changes case folding of the matcher; query-syntax chooses the matcher"
+      },
+      "operation": "configure",
+      "source": "none",
+      "target": "query-match",
       "value_space": "none"
     },
     "claim-generation": {
@@ -147,7 +243,15 @@
       "dests": [
         "claim_generation"
       ],
+      "grammar": "plain",
       "meaning": "The fencing counter the caller read, guarding against a reap-and-reclaim cycle.",
+      "nearest": {
+        "concept": "etag-guard",
+        "why": "fences on the lease counter; etag-guard fences on the store revision of the content"
+      },
+      "operation": "guard",
+      "source": "inline",
+      "target": "lease",
       "value_space": "one/single/scalar"
     },
     "claimant": {
@@ -157,7 +261,15 @@
         "claim",
         "claimant"
       ],
+      "grammar": "plain",
       "meaning": "The actor identity a TTL lease is held by.",
+      "nearest": {
+        "concept": "lease-ttl",
+        "why": "names who holds the lease; lease-ttl says for how long"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "lease-holder",
       "value_space": "one/single/scalar"
     },
     "closing-note": {
@@ -165,7 +277,15 @@
       "dests": [
         "reason"
       ],
+      "grammar": "plain",
       "meaning": "The note recorded on the transition -- a completion summary or a reason, depending on the state being entered.",
+      "nearest": {
+        "concept": "note-date",
+        "why": "the note recorded by a transition itself; issue note appends free-standing notes"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "transition-note",
       "value_space": "one/single/scalar"
     },
     "commit-message": {
@@ -173,7 +293,15 @@
       "dests": [
         "message"
       ],
+      "grammar": "plain",
       "meaning": "Override the commit message for this mutation.",
+      "nearest": {
+        "concept": null,
+        "why": "none -- first of its operation"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "commit-message",
       "value_space": "one/single/scalar"
     },
     "commit-timeout": {
@@ -181,7 +309,15 @@
       "dests": [
         "commit_timeout"
       ],
+      "grammar": "plain",
       "meaning": "Acquisition timeout in seconds for the store-wide commit lock. A distinct concept from the per-issue lock bound: IM-242 decided the name follows the lock.",
+      "nearest": {
+        "concept": "lock-timeout",
+        "why": "bounds the store-wide commit lock; lock-timeout bounds the per-issue lock (IM-242)"
+      },
+      "operation": "bound",
+      "source": "inline",
+      "target": "commit-lock",
       "value_space": "one/single/scalar"
     },
     "dep-kind": {
@@ -200,7 +336,15 @@
           ]
         }
       ],
+      "grammar": "modifier",
       "meaning": "The kind of dependency edge being authored.",
+      "nearest": {
+        "concept": "add-dep",
+        "why": "qualifies a dep operation with its edge kind when the kind is not fused into the operand; it writes no edge itself"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "dep-kind",
       "value_space": "one/single/scalar"
     },
     "dep-note": {
@@ -219,7 +363,15 @@
           ]
         }
       ],
+      "grammar": "modifier",
       "meaning": "A note recorded on the dependency edge.",
+      "nearest": {
+        "concept": "dep-kind",
+        "why": "another qualifier of a dep operation, but it carries free text recorded on the edge rather than its kind"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "dep-note",
       "value_space": "one/single/scalar"
     },
     "dry-run": {
@@ -227,7 +379,15 @@
       "dests": [
         "dry_run"
       ],
+      "grammar": "switch",
       "meaning": "Report what the invocation would do and make no change.",
+      "nearest": {
+        "concept": "reindex-suppression",
+        "why": "suppresses EVERY write and reports what would happen; reindex-suppression skips one post-step of a real write"
+      },
+      "operation": "preview",
+      "source": "none",
+      "target": "invocation",
       "value_space": "none"
     },
     "etag-guard": {
@@ -235,7 +395,15 @@
       "dests": [
         "if_unchanged_since"
       ],
+      "grammar": "plain",
       "meaning": "The git SHA the caller read from, so a drifted section refuses rather than being overwritten.",
+      "nearest": {
+        "concept": "claim-generation",
+        "why": "fences on the git revision the caller read; claim-generation fences on the lease counter"
+      },
+      "operation": "guard",
+      "source": "inline",
+      "target": "revision",
       "value_space": "one/single/scalar"
     },
     "filtered-explanation": {
@@ -243,7 +411,15 @@
       "dests": [
         "filtered"
       ],
+      "grammar": "plain",
       "meaning": "Whether to render the explanatory non-ready candidate section.",
+      "nearest": {
+        "concept": "json-output",
+        "why": "chooses whether one explanatory section is rendered; json-output chooses the whole output mode"
+      },
+      "operation": "render",
+      "source": "inline",
+      "target": "non-ready-candidates",
       "value_space": "one/single/scalar"
     },
     "frontmatter-only": {
@@ -251,7 +427,15 @@
       "dests": [
         "want_frontmatter"
       ],
+      "grammar": "switch",
       "meaning": "Render the frontmatter only.",
+      "nearest": {
+        "concept": "body-suppress",
+        "why": "renders ONLY the frontmatter; body-suppress drops only the body"
+      },
+      "operation": "select",
+      "source": "none",
+      "target": "rendered-frontmatter",
       "value_space": "none"
     },
     "frontmatter-set": {
@@ -259,7 +443,15 @@
       "dests": [
         "sets"
       ],
+      "grammar": "fused",
       "meaning": "Set a frontmatter field, as FIELD=VALUE.",
+      "nearest": {
+        "concept": "working-branch",
+        "why": "the generic FIELD=VALUE write; --branch writes one field as part of a lifecycle transition and is not a frontmatter editor"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "frontmatter-field",
       "value_space": "one/repeatable/pair"
     },
     "help-output": {
@@ -267,7 +459,15 @@
       "dests": [
         "help"
       ],
+      "grammar": "switch",
       "meaning": "Print the verb's usage and flag reference, then exit 0.",
+      "nearest": {
+        "concept": "version-output",
+        "why": "prints usage and exits; version-output prints the version and exits"
+      },
+      "operation": "render",
+      "source": "none",
+      "target": "usage",
       "value_space": "none"
     },
     "history-revision": {
@@ -275,7 +475,15 @@
       "dests": [
         "at"
       ],
+      "grammar": "plain",
       "meaning": "The commit, tag, branch, or date to read at.",
+      "nearest": {
+        "concept": "since-window",
+        "why": "names one point in history to read at; since-window bounds a range"
+      },
+      "operation": "select",
+      "source": "inline",
+      "target": "revision",
       "value_space": "one/single/scalar"
     },
     "issue-type": {
@@ -283,7 +491,15 @@
       "dests": [
         "type"
       ],
+      "grammar": "plain",
       "meaning": "Restrict the result to these issue types.",
+      "nearest": {
+        "concept": "status-filter",
+        "why": "filters on type; status-filter filters on workflow status"
+      },
+      "operation": "filter",
+      "source": "inline",
+      "target": "issue-type",
       "value_space": "one/repeatable/list"
     },
     "json-output": {
@@ -310,7 +526,15 @@
           ]
         }
       ],
+      "grammar": "switch",
       "meaning": "Emit the verb's result as one machine-readable JSON document on stdout, with informational notices on stderr.",
+      "nearest": {
+        "concept": "help-output",
+        "why": "selects the machine-readable output mode of the verb's result"
+      },
+      "operation": "render",
+      "source": "none",
+      "target": "json",
       "value_space": "none"
     },
     "lease-release": {
@@ -318,7 +542,15 @@
       "dests": [
         "release"
       ],
+      "grammar": "switch",
       "meaning": "Clear the claim, preserving the fencing counter.",
+      "nearest": {
+        "concept": "lease-renew",
+        "why": "ends a held lease, keeping the fencing counter; lease-renew extends it"
+      },
+      "operation": "release",
+      "source": "none",
+      "target": "lease",
       "value_space": "none"
     },
     "lease-renew": {
@@ -326,7 +558,15 @@
       "dests": [
         "renew"
       ],
+      "grammar": "switch",
       "meaning": "Extend the existing lease.",
+      "nearest": {
+        "concept": "lease-release",
+        "why": "extends a held lease; lease-release ends it"
+      },
+      "operation": "renew",
+      "source": "none",
+      "target": "lease",
       "value_space": "none"
     },
     "lease-ttl": {
@@ -334,7 +574,15 @@
       "dests": [
         "lease_ttl"
       ],
+      "grammar": "plain",
       "meaning": "Lease lifetime in seconds for this claim.",
+      "nearest": {
+        "concept": "claimant",
+        "why": "the lease lifetime; claimant names the holder"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "lease-ttl",
       "value_space": "one/single/scalar"
     },
     "lock-timeout": {
@@ -342,7 +590,15 @@
       "dests": [
         "lock_timeout"
       ],
+      "grammar": "plain",
       "meaning": "Acquisition timeout in seconds for the per-issue advisory write lock.",
+      "nearest": {
+        "concept": "commit-timeout",
+        "why": "bounds the per-issue write lock; commit-timeout bounds the store-wide commit lock (IM-242: the name follows the lock)"
+      },
+      "operation": "bound",
+      "source": "inline",
+      "target": "issue-lock",
       "value_space": "one/single/scalar"
     },
     "move-section": {
@@ -350,7 +606,15 @@
       "dests": [
         "move_section"
       ],
+      "grammar": "plain",
       "meaning": "Move a level-2 section.",
+      "nearest": {
+        "concept": "rename-section",
+        "why": "changes a heading's position and keeps its name; the destination comes from a position modifier"
+      },
+      "operation": "move",
+      "source": "inline",
+      "target": "section",
       "value_space": "one/repeatable/scalar"
     },
     "non-interactive": {
@@ -358,7 +622,15 @@
       "dests": [
         "non_interactive"
       ],
+      "grammar": "switch",
       "meaning": "Refuse to prompt; take every value from argv or fail.",
+      "nearest": {
+        "concept": "dry-run",
+        "why": "changes how values are obtained (never prompt), not whether the write happens"
+      },
+      "operation": "configure",
+      "source": "none",
+      "target": "prompting",
       "value_space": "none"
     },
     "note-date": {
@@ -366,7 +638,15 @@
       "dests": [
         "date"
       ],
+      "grammar": "plain",
       "meaning": "Override the date stamped on the appended note.",
+      "nearest": {
+        "concept": "closing-note",
+        "why": "overrides the date stamp on an appended note; carries no note text"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "note-date",
       "value_space": "one/single/scalar"
     },
     "open-children-override": {
@@ -374,7 +654,15 @@
       "dests": [
         "allow_open_children"
       ],
+      "grammar": "switch",
       "meaning": "Close an issue of type phase even though parent-child children of it are still open, in-progress, or blocked.",
+      "nearest": {
+        "concept": "claim-generation",
+        "why": "lifts a refusal rather than adding one: closes a phase with open children"
+      },
+      "operation": "override",
+      "source": "none",
+      "target": "open-children-guard",
       "value_space": "none"
     },
     "parent-filter": {
@@ -382,7 +670,31 @@
       "dests": [
         "parent"
       ],
+      "grammar": "plain",
       "meaning": "Restrict the result to issues carrying a parent-child edge to one of these issues.",
+      "nearest": {
+        "concept": "status-filter",
+        "why": "filters on a parent-child edge rather than a frontmatter scalar"
+      },
+      "operation": "filter",
+      "source": "inline",
+      "target": "parent-edge",
+      "value_space": "one/repeatable/list"
+    },
+    "references-filter": {
+      "canonical": "--references",
+      "dests": [
+        "references"
+      ],
+      "grammar": "fused",
+      "meaning": "Restrict the result to issues carrying an edge, of any kind or of the named KIND, to one of these issues.",
+      "nearest": {
+        "concept": "parent-filter",
+        "why": "filters on a dependency edge of any kind (optionally KIND:ID) rather than only the parent-child edge"
+      },
+      "operation": "filter",
+      "source": "inline",
+      "target": "dep-edge",
       "value_space": "one/repeatable/list"
     },
     "position-after": {
@@ -390,7 +702,15 @@
       "dests": [
         "after"
       ],
+      "grammar": "modifier",
       "meaning": "Position the section after this one.",
+      "nearest": {
+        "concept": "position-before",
+        "why": "the mirror anchor: after vs before the named section"
+      },
+      "operation": "place-after",
+      "source": "inline",
+      "target": "section",
       "value_space": "one/repeatable/scalar"
     },
     "position-at-end": {
@@ -398,7 +718,15 @@
       "dests": [
         "at_end"
       ],
+      "grammar": "modifier",
       "meaning": "Position the section last.",
+      "nearest": {
+        "concept": "position-index",
+        "why": "positions last without a value; equivalent to the index past the end but needs no count"
+      },
+      "operation": "place-last",
+      "source": "none",
+      "target": "section",
       "value_space": "none"
     },
     "position-before": {
@@ -406,7 +734,15 @@
       "dests": [
         "before"
       ],
+      "grammar": "modifier",
       "meaning": "Position the section before this one.",
+      "nearest": {
+        "concept": "position-after",
+        "why": "the mirror anchor: before vs after the named section"
+      },
+      "operation": "place-before",
+      "source": "inline",
+      "target": "section",
       "value_space": "one/repeatable/scalar"
     },
     "position-index": {
@@ -414,7 +750,15 @@
       "dests": [
         "to_position"
       ],
+      "grammar": "modifier",
       "meaning": "Position the section at this 1-based index.",
+      "nearest": {
+        "concept": "position-after",
+        "why": "positions by 1-based index rather than relative to a named section"
+      },
+      "operation": "place-at-index",
+      "source": "inline",
+      "target": "section",
       "value_space": "one/repeatable/scalar"
     },
     "prefix-scope": {
@@ -433,7 +777,15 @@
           ]
         }
       ],
+      "grammar": "plain",
       "meaning": "The project prefix(es) the invocation operates on -- the scope a read verb filters by, and the prefix a scaffolding verb registers a project under.",
+      "nearest": {
+        "concept": "all-projects",
+        "why": "scopes to named prefixes; all-projects widens to every project"
+      },
+      "operation": "scope",
+      "source": "inline",
+      "target": "prefix",
       "value_space": "one/repeatable/list"
     },
     "project-path": {
@@ -441,7 +793,15 @@
       "dests": [
         "project"
       ],
+      "grammar": "plain",
       "meaning": "The project tree to migrate.",
+      "nearest": {
+        "concept": "store-root",
+        "why": "names the project tree to migrate; store-root names the store"
+      },
+      "operation": "locate",
+      "source": "inline",
+      "target": "project",
       "value_space": "one/single/scalar"
     },
     "query-syntax": {
@@ -449,7 +809,15 @@
       "dests": [
         "syntax"
       ],
+      "grammar": "plain",
       "meaning": "Which matcher interprets the free-text query.",
+      "nearest": {
+        "concept": "case-sensitive-match",
+        "why": "chooses which matcher interprets the query; case-sensitive-match changes one matcher property"
+      },
+      "operation": "configure",
+      "source": "inline",
+      "target": "query-matcher",
       "value_space": "one/single/scalar"
     },
     "reindex-suppression": {
@@ -457,7 +825,15 @@
       "dests": [
         "no_reindex"
       ],
+      "grammar": "switch",
       "meaning": "Skip the automatic INDEX.md regeneration this mutation would run.",
+      "nearest": {
+        "concept": "body-suppress",
+        "why": "suppresses a side-effect of a mutation; body-suppress suppresses part of a rendering"
+      },
+      "operation": "suppress",
+      "source": "none",
+      "target": "reindex",
       "value_space": "none"
     },
     "remove-dep": {
@@ -465,7 +841,15 @@
       "dests": [
         "remove_dep"
       ],
+      "grammar": "fused",
       "meaning": "Retract every dependency edge to a target.",
+      "nearest": {
+        "concept": "add-dep",
+        "why": "the inverse of add-dep; the kind half of its operand is optional because removal can match on target alone"
+      },
+      "operation": "remove",
+      "source": "inline",
+      "target": "dep-edge",
       "value_space": "one/repeatable/scalar"
     },
     "remove-section": {
@@ -473,7 +857,15 @@
       "dests": [
         "remove_section"
       ],
+      "grammar": "plain",
       "meaning": "Remove a level-2 section.",
+      "nearest": {
+        "concept": "add-section",
+        "why": "the inverse of add-section: deletes a heading and its body"
+      },
+      "operation": "remove",
+      "source": "inline",
+      "target": "section",
       "value_space": "one/repeatable/scalar"
     },
     "rename-section": {
@@ -481,7 +873,15 @@
       "dests": [
         "rename_section"
       ],
+      "grammar": "plain",
       "meaning": "Rename a level-2 section.",
+      "nearest": {
+        "concept": "move-section",
+        "why": "changes a heading's name in place; move-section changes its position and keeps the name"
+      },
+      "operation": "rename",
+      "source": "inline",
+      "target": "section",
       "value_space": "one/repeatable/scalar"
     },
     "repo-identity": {
@@ -489,7 +889,15 @@
       "dests": [
         "repo"
       ],
+      "grammar": "plain",
       "meaning": "The repo basename used for the <store>/.repos registry lookup.",
+      "nearest": {
+        "concept": "prefix-scope",
+        "why": "the repo basename for registry lookup; prefix-scope is the project prefix"
+      },
+      "operation": "identify",
+      "source": "inline",
+      "target": "repo",
       "value_space": "one/single/scalar"
     },
     "result-limit": {
@@ -497,7 +905,15 @@
       "dests": [
         "limit"
       ],
+      "grammar": "plain",
       "meaning": "Cap the rows emitted; 0 means unlimited everywhere on the surface.",
+      "nearest": {
+        "concept": "status-filter",
+        "why": "caps the row count; filters decide which rows qualify"
+      },
+      "operation": "limit",
+      "source": "inline",
+      "target": "rows",
       "value_space": "one/single/scalar"
     },
     "section-body": {
@@ -505,7 +921,15 @@
       "dests": [
         "body"
       ],
+      "grammar": "modifier",
       "meaning": "The body text for a section being added.",
+      "nearest": {
+        "concept": "body-replace",
+        "why": "sets the content of the section add-section is creating, as a modifier of that op rather than through a selector"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "section-content",
       "value_space": "one/repeatable/scalar"
     },
     "section-body-file": {
@@ -513,7 +937,15 @@
       "dests": [
         "body_file"
       ],
+      "grammar": "modifier",
       "meaning": "The body text for a section being added, read from a file or stdin.",
+      "nearest": {
+        "concept": "body-replace-file",
+        "why": "the file-source sibling of section-body"
+      },
+      "operation": "set",
+      "source": "file",
+      "target": "section-content",
       "value_space": "one/repeatable/scalar"
     },
     "section-seed": {
@@ -521,7 +953,15 @@
       "dests": [
         "set_sections"
       ],
+      "grammar": "fused",
       "meaning": "Set a body section's content at creation time, as NAME=TEXT.",
+      "nearest": {
+        "concept": "body-replace",
+        "why": "create's spelling of setting a section body, fused NAME=TEXT"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "section-content",
       "value_space": "one/repeatable/pair"
     },
     "section-seed-file": {
@@ -529,7 +969,15 @@
       "dests": [
         "set_section_files"
       ],
+      "grammar": "fused",
       "meaning": "Set a body section's content at creation time from a file or stdin, as NAME=PATH.",
+      "nearest": {
+        "concept": "body-replace-file",
+        "why": "create's spelling of setting a section body from a file, fused NAME=PATH"
+      },
+      "operation": "set",
+      "source": "file",
+      "target": "section-content",
       "value_space": "one/repeatable/pair"
     },
     "section-selector": {
@@ -538,7 +986,15 @@
         "section",
         "sections"
       ],
+      "grammar": "selector",
       "meaning": "Name an existing level-2 section to act on.",
+      "nearest": {
+        "concept": "add-section",
+        "why": "names an EXISTING section for the op flag that follows; add-section names one to create"
+      },
+      "operation": "select",
+      "source": "inline",
+      "target": "section",
       "value_space": "one/repeatable/scalar"
     },
     "since-window": {
@@ -546,7 +1002,15 @@
       "dests": [
         "since"
       ],
+      "grammar": "plain",
       "meaning": "Restrict history to commits after this git-parseable revision date.",
+      "nearest": {
+        "concept": "history-revision",
+        "why": "bounds a history range by date; history-revision names one point to read at"
+      },
+      "operation": "filter",
+      "source": "inline",
+      "target": "commit-date",
       "value_space": "one/single/scalar"
     },
     "status-filter": {
@@ -554,7 +1018,15 @@
       "dests": [
         "status"
       ],
+      "grammar": "plain",
       "meaning": "Restrict the result to these workflow statuses.",
+      "nearest": {
+        "concept": "issue-type",
+        "why": "filters on workflow status; issue-type filters on type"
+      },
+      "operation": "filter",
+      "source": "inline",
+      "target": "status",
       "value_space": "one/repeatable/list"
     },
     "store-root": {
@@ -562,7 +1034,15 @@
       "dests": [
         "store"
       ],
+      "grammar": "plain",
       "meaning": "The store root the invocation operates on -- the highest-precedence override in the resolution chain on verbs that resolve a store, and the destination on the scaffolding verb that creates or converges one; which follows from the verb (the IM-236 admissibility rule).",
+      "nearest": {
+        "concept": "project-path",
+        "why": "names the store root; project-path names a project tree"
+      },
+      "operation": "locate",
+      "source": "inline",
+      "target": "store",
       "value_space": "one/single/scalar"
     },
     "target-state": {
@@ -570,7 +1050,15 @@
       "dests": [
         "to_state"
       ],
+      "grammar": "plain",
       "meaning": "The state to transition into.",
+      "nearest": {
+        "concept": "status-filter",
+        "why": "WRITES the status a transition enters; status-filter READS statuses to select rows"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "status",
       "value_space": "one/single/scalar"
     },
     "version-output": {
@@ -578,7 +1066,15 @@
       "dests": [
         "version"
       ],
+      "grammar": "switch",
       "meaning": "Print the installed issue-mgmt version, then exit 0.",
+      "nearest": {
+        "concept": "help-output",
+        "why": "prints the version and exits; help-output prints usage"
+      },
+      "operation": "render",
+      "source": "none",
+      "target": "version",
       "value_space": "none"
     },
     "whole-body-replace": {
@@ -586,7 +1082,15 @@
       "dests": [
         "replace_body_file"
       ],
+      "grammar": "plain",
       "meaning": "Replace the entire body below the frontmatter fence.",
+      "nearest": {
+        "concept": "body-seed-file",
+        "why": "edit's whole-body write from a file; body-seed-file is create's spelling of the same operation"
+      },
+      "operation": "set",
+      "source": "file",
+      "target": "body",
       "value_space": "one/single/scalar"
     },
     "working-branch": {
@@ -594,7 +1098,15 @@
       "dests": [
         "branch"
       ],
+      "grammar": "plain",
       "meaning": "The working branch recorded on the issue.",
+      "nearest": {
+        "concept": "frontmatter-set",
+        "why": "records the working branch as part of a transition; --set is the generic field write on edit and refuses no branch value, but is not on the transition verbs"
+      },
+      "operation": "set",
+      "source": "inline",
+      "target": "branch-field",
       "value_space": "one/single/scalar"
     }
   },
@@ -715,6 +1227,9 @@
     },
     "--prefix": {
       "concept": "prefix-scope"
+    },
+    "--references": {
+      "concept": "references-filter"
     },
     "--prepend": {
       "concept": "body-prepend"
@@ -909,7 +1424,137 @@
       "verb": "issue unblock"
     }
   ],
-  "schema": 1,
+  "schema": 2,
+  "semantics": {
+    "families": [
+      {
+        "decided_by": "IM-341",
+        "name": "authoring",
+        "note": "create writes a new issue's content and edit rewrites an existing one's, so an agent carries the content grammar between them.",
+        "targets": [
+          "body",
+          "dep-edge",
+          "frontmatter-field",
+          "section",
+          "section-content"
+        ],
+        "verbs": [
+          "issue create",
+          "issue edit"
+        ]
+      }
+    ],
+    "grammars": {
+      "fused": {
+        "meaning": "One operand carries both the target name and the value (NAME=VALUE, KIND:TARGET).",
+        "parity": true
+      },
+      "modifier": {
+        "meaning": "Qualifies another flag's operation (a position, a body for a new section, an edge kind); measured through that operation, so it takes no part in parity.",
+        "parity": false
+      },
+      "plain": {
+        "meaning": "The flag's one operand is the whole value; the target is implied by the flag.",
+        "parity": true
+      },
+      "selector": {
+        "meaning": "Names a target for the op flags that follow; measured through those ops, so it takes no part in parity.",
+        "parity": false
+      },
+      "selector+op": {
+        "meaning": "A selector flag names the target and a following op flag carries the value (--section NAME --replace TEXT).",
+        "parity": true
+      },
+      "switch": {
+        "meaning": "Takes no value; presence is the whole statement.",
+        "parity": true
+      }
+    },
+    "licenses": [],
+    "note": "The semantic layer (IM-341). Every concept declares operation / target / source / grammar from these closed vocabularies, plus `nearest` {concept, why}: the nearest existing concept and why this one is distinct (concept null with 'none -- first of its operation'). Two live concepts with one (operation, target, source) are one operation spelled twice -- a grammar-split or spelling-split -- unless `licenses` cites the requirement key making the split deliberate. A family's members must each offer every in-scope operation any member offers, unless `parity_exemptions` records, through a decision issue, why it does not apply. The labels are self-declared, so the nearest-concept justification is what the registration review reads (docs/plan.md 'Convention: surface governance').",
+    "operations": {
+      "add": "Create a new element (an edge, a section).",
+      "append": "Add content after existing content.",
+      "bound": "Cap how long an acquisition may wait.",
+      "configure": "Change how the verb works without changing what it targets.",
+      "filter": "Restrict result rows by a property.",
+      "guard": "Refuse the write unless a precondition the caller read still holds.",
+      "identify": "Name which registered thing is meant.",
+      "limit": "Cap the number of result rows.",
+      "locate": "Name where something lives on disk.",
+      "move": "Change an element's position, keeping its name.",
+      "override": "Lift a refusal the verb would otherwise make.",
+      "place-after": "Anchor a position after a named element.",
+      "place-at-index": "Anchor a position at a 1-based index.",
+      "place-before": "Anchor a position before a named element.",
+      "place-last": "Anchor a position at the end.",
+      "prepend": "Add content before existing content.",
+      "preview": "Report what would happen and change nothing.",
+      "release": "Give up something held.",
+      "remove": "Delete an existing element.",
+      "rename": "Change an element's name in place.",
+      "render": "Choose what output the verb emits.",
+      "renew": "Extend something held.",
+      "scope": "Choose which projects or prefixes the invocation covers.",
+      "select": "Name an existing element or point that another operation or rendering acts on.",
+      "set": "Write a value, replacing whatever was there (seeding at creation is set, not a separate operation).",
+      "suppress": "Skip a side effect or a part of the output."
+    },
+    "parity_exemptions": [
+      {
+        "concept": "remove-dep",
+        "decided_by": "IM-341",
+        "family": "authoring",
+        "reason": "A new issue carries no dependency edges, so there is nothing for a removal to retract at creation.",
+        "verb": "issue create"
+      }
+    ],
+    "sources": {
+      "file": "The value is read from a file path, '-' meaning stdin.",
+      "inline": "The value is given in argv.",
+      "none": "The flag takes no value."
+    },
+    "targets": {
+      "body": "The whole body below the frontmatter fence.",
+      "branch-field": "The branch field this concept acts on.",
+      "commit-date": "The commit date this concept acts on.",
+      "commit-lock": "The commit lock this concept acts on.",
+      "commit-message": "The commit message this concept acts on.",
+      "dep-edge": "One dependency edge in depends_on.",
+      "dep-kind": "The dep kind this concept acts on.",
+      "dep-note": "The dep note this concept acts on.",
+      "frontmatter-field": "An arbitrary frontmatter field.",
+      "invocation": "The invocation this concept acts on.",
+      "issue-lock": "The issue lock this concept acts on.",
+      "issue-type": "The issue type this concept acts on.",
+      "json": "The json this concept acts on.",
+      "lease": "The lease this concept acts on.",
+      "lease-holder": "The lease holder this concept acts on.",
+      "lease-ttl": "The lease ttl this concept acts on.",
+      "non-ready-candidates": "The non ready candidates this concept acts on.",
+      "note-date": "The note date this concept acts on.",
+      "open-children-guard": "The open children guard this concept acts on.",
+      "parent-edge": "The parent edge this concept acts on.",
+      "prefix": "The prefix this concept acts on.",
+      "project": "The project this concept acts on.",
+      "prompting": "The prompting this concept acts on.",
+      "query-match": "The query match this concept acts on.",
+      "query-matcher": "The query matcher this concept acts on.",
+      "reindex": "The reindex this concept acts on.",
+      "rendered-body": "The rendered body this concept acts on.",
+      "rendered-frontmatter": "The rendered frontmatter this concept acts on.",
+      "repo": "The repo this concept acts on.",
+      "revision": "The revision this concept acts on.",
+      "rows": "The rows this concept acts on.",
+      "section": "A level-2 section as a unit (its heading and position).",
+      "section-content": "The body text of one level-2 section.",
+      "status": "The status this concept acts on.",
+      "store": "The store this concept acts on.",
+      "transition-note": "The transition note this concept acts on.",
+      "usage": "The usage this concept acts on.",
+      "version": "The version this concept acts on."
+    }
+  },
   "short_flags": [
     "-h"
   ],
@@ -963,5 +1608,108 @@
       "partial": true
     }
   ],
-  "waivers": []
+  "waivers": [
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-342",
+      "key": "grammar-split:--body+--replace",
+      "note": "Backfill finding (IM-341): one section-body or whole-body write spelled differently across create/edit."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-342",
+      "key": "grammar-split:--body+--set-section",
+      "note": "Backfill finding (IM-341): one section-body or whole-body write spelled differently across create/edit."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-342",
+      "key": "grammar-split:--body-file+--replace-file",
+      "note": "Backfill finding (IM-341): one section-body or whole-body write spelled differently across create/edit."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-342",
+      "key": "grammar-split:--body-file+--set-section-file",
+      "note": "Backfill finding (IM-341): one section-body or whole-body write spelled differently across create/edit."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-342",
+      "key": "grammar-split:--replace+--set-section",
+      "note": "Backfill finding (IM-341): one section-body or whole-body write spelled differently across create/edit."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-342",
+      "key": "grammar-split:--replace-file+--set-section-file",
+      "note": "Backfill finding (IM-341): one section-body or whole-body write spelled differently across create/edit."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-342",
+      "key": "spelling-split:--from-file+--replace-body-file",
+      "note": "Backfill finding (IM-341): one section-body or whole-body write spelled differently across create/edit."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-362",
+      "key": "verb-parity:--add-dep@issue create",
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-362",
+      "key": "verb-parity:--add-section@issue create",
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-362",
+      "key": "verb-parity:--append-file@issue create",
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-362",
+      "key": "verb-parity:--append@issue create",
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-362",
+      "key": "verb-parity:--move-section@issue create",
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-362",
+      "key": "verb-parity:--prepend-file@issue create",
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-362",
+      "key": "verb-parity:--prepend@issue create",
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-362",
+      "key": "verb-parity:--remove-section@issue create",
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-362",
+      "key": "verb-parity:--rename-section@issue create",
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+    },
+    {
+      "clause": "surface.semantic-uniformity",
+      "issue": "IM-362",
+      "key": "verb-parity:--set@issue create",
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+    }
+  ]
 }

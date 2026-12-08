@@ -682,7 +682,8 @@ def find_escaping_header(text: str, level: int = 2) -> Optional[str]:
     return None
 
 
-def check_body_nests(text: str, op_label: str, anchor_label: str) -> None:
+def check_body_nests(text: str, op_label: str, anchor_label: str,
+                     sibling_remedy: str = "") -> None:
     """Refuse body text that would damage the ##-delimited section model.
 
     Raises ValueError (CLI exit 2, the argv/usage contract) when `text`
@@ -692,6 +693,10 @@ def check_body_nests(text: str, op_label: str, anchor_label: str) -> None:
     the edit-side body ops and `issue create`'s `--set-section` seeds
     (IM-291), so the diagnostic does not depend on which verb was
     reached for; runs at parse time, before any lock is acquired.
+
+    `sibling_remedy` is the verb's own spelling of "give it its own
+    section" (IM-344); the refusal names it first, then the demote
+    remedy, since a stray `## heading` usually meant a sibling section.
     """
     label = f"{anchor_label} {op_label}".rstrip()
     offending = find_escaping_header(text)
@@ -699,7 +704,10 @@ def check_body_nests(text: str, op_label: str, anchor_label: str) -> None:
         raise ValueError(
             f"{label}: body contains a markdown "
             f"header that would escape the level-2 section and fragment "
-            f"the file: {offending!r} -- demote it to nest under the "
+            f"the file: {offending!r} -- "
+            + (f"if it starts a sibling section, {sibling_remedy}; "
+               "if it is really a subsection, " if sibling_remedy else "")
+            + "demote it to nest under the "
             "section (e.g. '## heading' -> '### heading') and retry"
         )
     unclosed = find_unclosed_fence(text)

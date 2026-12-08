@@ -119,6 +119,7 @@ def register(subparsers):
              "type values.",
     )
     common.add_parent_filter_flag(p)
+    common.add_references_filter_flag(p)
     common.add_json_field_flag(p)
     common.add_store_flag(p)
     common.add_version_flag(p)
@@ -129,7 +130,12 @@ def register(subparsers):
 
 def emit_tsv(matches, out):
     for m in matches:
-        out.write(f"{m.id}\t{m.status}\t{m.priority}\t{m.title}\n")
+        row = f"{m.id}\t{m.status}\t{m.priority}\t{m.title}"
+        if m.references is not None:
+            # --references: a fifth column names the matching edge kind(s).
+            kinds = sorted({e["type"] for e in m.references})
+            row += "\t" + ",".join(kinds)
+        out.write(row + "\n")
 
 
 def emit_json(matches, out, fields):
@@ -195,11 +201,25 @@ def run(args) -> int:
         if rc is not None:
             return rc
 
+    references, rc = common.resolve_references_scope(
+        args.references, be, prog="issue search",
+        json_mode=jsonfields.json_enabled(args.json_mode),
+    )
+    if rc is not None:
+        return rc
+    if references is not None:
+        _advisory, rc = common.require_capabilities(
+            be, common.references_capabilities(references), prog="issue search",
+            json_mode=jsonfields.json_enabled(args.json_mode))
+        if rc is not None:
+            return rc
+
     ff = search.FrontmatterFilter(
         prefixes=prefixes,
         statuses=search.parse_csv_set(args.status),
         types=search.parse_csv_set(args.type),
         parents=parents,
+        references=references,
     )
 
     matches = search.search(be, matcher, ff)

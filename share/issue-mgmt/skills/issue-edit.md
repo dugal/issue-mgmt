@@ -21,7 +21,7 @@ This skill sits on both sides of the split. Plain body and frontmatter edits on 
 ## Invocation
 
 ```
-/issue-edit <id> [--set FIELD=VALUE]... [--section NAME (--append "<text>" | --prepend "<text>" | --replace "<text>")]
+/issue-edit <id> [--set FIELD=VALUE]... [--section NAME (--append "<text>" | --prepend "<text>" | --replace "<text>")] [--actor <name>]
 ```
 
 ## Parameters
@@ -33,6 +33,7 @@ This skill sits on both sides of the split. Plain body and frontmatter edits on 
 - `--claim-generation N` (optional) -- fencing guard; see below.
 - `--no-reindex` (optional) -- skip the auto-reindex after the edit.
 - `--lock-timeout <seconds>` (optional, default 5) -- per-issue lock acquisition timeout.
+- `--actor <name>` (optional) -- the actor `/issue-start` claimed under; its recorded claim generation guards this call. Falls back to `$ISSUE_ACTOR`, then `claude-code-<ppid>` (canonical session-identity snippet below). An orchestrator acting for a subagent, or a subagent itself, always passes it: subagents share their parent's `$PPID`. Only claim-guarded edits read it.
 
 Multi-section and structural ops (`--add-section`, `--rename-section`, `--remove-section`, `--move-section`) compose in one atomic invocation; see `issue edit --help` for the full surface. A new section's body comes from `--add-section NAME --body TEXT` or, for multi-line or quote-bearing prose, `--add-section NAME --body-file PATH` (`-` = stdin) -- the file sibling of `--body`, as `--replace-file` is of `--replace`. Stdin can be named by at most one `--*-file` flag per call.
 
@@ -53,7 +54,16 @@ Attempts to `--set` any of these exit with code 2 and a message naming the ownin
 When editing an issue this session claimed via `/issue-start`, read the recorded generation and pass it through (canonical session-identity snippet -- see `/issue-start` "Session identity and state"):
 
 ```bash
-SESSION_STATE="$(git rev-parse --show-toplevel)/.claude/issue-mgmt-sessions/${PPID}.json"
+# Session identity -- one snippet, shared by every state-consuming skill.
+# Actor: this skill's --actor value, then $ISSUE_ACTOR, then the default
+# claude-code-<ppid>. Subagents run inside their parent's process and
+# share its $PPID, so a subagent always passes --actor.
+ACTOR_ARG=""    # set to the --actor value when one was given
+ACTOR="${ACTOR_ARG:-${ISSUE_ACTOR:-claude-code-$PPID}}"
+# State is keyed by actor under the git common dir, so every worktree of
+# the repo (primary or linked) resolves the same file.
+COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir)"
+SESSION_STATE="$COMMON_DIR/issue-mgmt-sessions/$ACTOR.json"
 GEN=$(python3 - "$SESSION_STATE" "<id>" <<'PY'
 import json, sys
 try:
@@ -69,7 +79,7 @@ if [ -n "$GEN" ]; then GUARD="--claim-generation $GEN"; else
 fi
 ```
 
-Then include `$GUARD` in the `issue edit` invocation. Missing or stale session state degrades to no-guard with the one-line stderr note -- the ordinary case for discourse-side edits of issues this session never claimed.
+Then include `$GUARD` in the `issue edit` invocation. `--actor` is this skill's own parameter: it selects the session-state file and is not forwarded to `issue edit`. Missing or stale session state degrades to no-guard with the one-line stderr note -- the ordinary case for discourse-side edits of issues this session never claimed.
 
 ## How it works
 

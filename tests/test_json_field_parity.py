@@ -47,6 +47,17 @@ from fixture_identity import FIXTURE_EMAIL  # noqa: E402
 
 import search  # noqa: E402
 
+# Fixture git identity, pinned into every subprocess this fixture spawns via
+# `_env` (IM-352). `GIT_AUTHOR_*` / `GIT_COMMITTER_*` reach not only the
+# project repo but also the store's own git repo created by `admin
+# init-store` -- unlike `git config user.*`, which only covers whichever
+# repo it is run against. A machine with no global git identity (a fresh
+# docker-dev-env container) left the store's commits failing silently,
+# since `_run_raw` never checked return codes: `issue create` reported
+# success while the store-side commit behind it failed, so the fixture
+# ended with no issues on disk.
+FIXTURE_NAME = "fixture"
+
 
 def _load_verb_module(module_name: str):
     """Import a lib/cli verb module for its VALID_JSON_FIELDS declaration."""
@@ -86,13 +97,15 @@ VERBS = (
     {
         "name": "list",
         "module": "list",
-        "modes": (["list", "--prefix", "PRB", "--json"],),
+        "modes": (["list", "--prefix", "PRB", "--json"],
+                  ["list", "--references", "PRB-001", "--json"]),
         "extract": _top_level,
     },
     {
         "name": "search",
         "module": "search",
-        "modes": (["search", "probe", "--prefix", "PRB", "--json"],),
+        "modes": (["search", "probe", "--prefix", "PRB", "--json"],
+                  ["search", "probe", "--references", "PRB-001", "--json"]),
         "extract": _top_level,
     },
     {
@@ -116,7 +129,8 @@ VERBS = (
     {
         "name": "ready",
         "module": "ready",
-        "modes": (["ready", "--prefix", "PRB", "--json"],),
+        "modes": (["ready", "--prefix", "PRB", "--json"],
+                  ["ready", "--references", "PRB-001", "--json"]),
         "extract": _wrapped("ready"),
     },
     {
@@ -162,22 +176,23 @@ class JsonFieldParityBase(unittest.TestCase):
         cls.project = cls.tmp / "project"
         cls.project.mkdir(parents=True)
 
-        cls._run_raw(["admin", "init-store", "--store", str(cls.store),
-                      "--non-interactive"])
+        cls._run_checked(["admin", "init-store", "--store", str(cls.store),
+                          "--non-interactive"])
         cls._git(cls.project, "init", "--quiet")
-        cls._git(cls.project, "config", "user.email", FIXTURE_EMAIL)
-        cls._git(cls.project, "config", "user.name", "fixture")
-        cls._run_raw(
+        cls._run_checked(
             ["admin", "init-project", "--store", str(cls.store),
              "--prefix", "PRB", "--non-interactive"],
             cwd=cls.project,
         )
         # Two issues: one open (so `ready` has a row), one with a body the
         # text query matches (so `search` has a row).
-        cls._run_raw(["create", "probe issue alpha", "feature", "medium"],
-                     cwd=cls.project)
-        cls._run_raw(["create", "probe issue beta", "bug", "high"],
-                     cwd=cls.project)
+        cls._run_checked(["create", "probe issue alpha", "feature", "medium"],
+                         cwd=cls.project)
+        cls._run_checked(["create", "probe issue beta", "bug", "high"],
+                         cwd=cls.project)
+        # An inbound edge, so the `--references` modes have a row (IM-354).
+        cls._run_checked(["dep", "add", "PRB-002", "related:PRB-001"],
+                         cwd=cls.project)
 
     @classmethod
     def tearDownClass(cls):
@@ -187,6 +202,8 @@ class JsonFieldParityBase(unittest.TestCase):
     def _env(cls):
         env = dict(os.environ)
         env["ISSUE_STORE_ROOT"] = str(cls.store)
+        env["GIT_AUTHOR_NAME"] = env["GIT_COMMITTER_NAME"] = FIXTURE_NAME
+        env["GIT_AUTHOR_EMAIL"] = env["GIT_COMMITTER_EMAIL"] = FIXTURE_EMAIL
         return env
 
     @classmethod
@@ -201,6 +218,24 @@ class JsonFieldParityBase(unittest.TestCase):
             capture_output=True, text=True, env=cls._env(),
             cwd=str(cwd if cwd else cls.tmp),
         )
+
+    @classmethod
+    def _run_checked(cls, argv, cwd=None):
+        """Run a fixture-setup command and fail loudly if it did not succeed.
+
+        `setUpClass` has no `self.fail` to reach for, and a silent setup
+        failure here means every test in the class fails downstream with a
+        confusing "emitted no rows" instead of the real cause.
+        """
+        result = cls._run_raw(argv, cwd=cwd)
+        if result.returncode != 0:
+            raise RuntimeError(
+                "fixture setup command `issue %s` failed (rc=%d):\n"
+                "stdout=%r\nstderr=%r"
+                % (" ".join(argv), result.returncode, result.stdout,
+                   result.stderr)
+            )
+        return result
 
     def emitted_keys(self, spec):
         """Union of top-level per-object keys across all of a verb's modes."""
@@ -301,7 +336,9 @@ class TestParityCheckBites(JsonFieldParityBase):
             "emitted keys, or this test proves nothing",
         )
         self.assertEqual(
-            sorted(emitted - pre_fix_declared), ["title_match"],
+            # `references` postdates IM-263 (IM-354, flag-gated).
+            sorted(emitted - pre_fix_declared - {"references"}),
+            ["title_match"],
             "the injected divergence should be exactly the field IM-263 "
             "reported as unselectable",
         )
@@ -329,6 +366,7 @@ class TestJsonFieldsIsDerived(unittest.TestCase):
         row = search.IssueMatch(
             id="PRB-001", store="/tmp/store", title="t",
             status="open", priority="medium", type="bug",
+            references=[],  # the key is present exactly when the flag is
         )
         self.assertEqual(
             tuple(row.to_dict().keys()), search.IssueMatch.json_fields(),

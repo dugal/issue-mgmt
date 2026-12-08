@@ -435,10 +435,15 @@ class StructuredErrorDeclarationTests(unittest.TestCase):
     is that the two declarations cannot disagree: the converted set in the
     manifest must be exactly the set the requirement enumerates, derived
     from the requirement text rather than restated in this file.
+
+    The enumeration moved from the requirements.md bullet to the
+    `surface.structured-errors` line of docs/spec.md "Requirement detail
+    and rationale" when requirements.md was pruned to intent (IM-336);
+    the requirement still promises the ratchet, the spec line carries the set.
     """
 
-    REQUIREMENTS = REPO_ROOT / "docs" / "requirements.md"
-    REQ_KEY = "[REQ: surface.structured-errors]"
+    REQUIREMENTS = REPO_ROOT / "docs" / "spec.md"
+    REQ_KEY = "- **`surface.structured-errors`** --"
     MARKER = "Converted at adoption:"
 
     @classmethod
@@ -452,7 +457,7 @@ class StructuredErrorDeclarationTests(unittest.TestCase):
             if self.REQ_KEY in line:
                 return line
         self.fail(
-            f"no requirement carries {self.REQ_KEY}: the clause the manifest's "
+            f"no docs/spec.md line starts {self.REQ_KEY}: the enumeration the manifest's "
             f"`structured_errors` field answers to has been renamed or "
             f"removed, so this check no longer knows what to compare against")
 
