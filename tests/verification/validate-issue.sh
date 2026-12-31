@@ -249,7 +249,7 @@ if [ ! -d "$WORKSPACE" ]; then
     echo "SKIP: workspace not found: $WORKSPACE -- cannot smoke-test corpus"
 else
     # Collect every issue file, excluding INDEX and template stubs.
-    files=$(find "$WORKSPACE" -name '*.md' -path '*/.issues/*' \
+    files=$(find -H "$WORKSPACE" -name '*.md' -path '*/.issues/*' \
             -not -name 'INDEX.md' -not -name 'ISSUE-TEMPLATE.md' 2>/dev/null)
     count=$(printf "%s\n" "$files" | sed '/^$/d' | wc -l | tr -d ' ')
     if [ "$count" -eq 0 ]; then

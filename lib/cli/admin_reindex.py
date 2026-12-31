@@ -84,8 +84,8 @@ commit, and takes no lock; `indexes_written` then counts planned writes.
 
 Examples:
   issue admin reindex                    # auto: store mode or nearest .issues/
-  issue admin reindex ~/src/issues/      # explicit legacy dir
-  issue admin reindex --store ~/personal/issues-store
+  issue admin reindex path/to/.issues/   # explicit legacy dir
+  issue admin reindex --store /path/to/store
   issue admin reindex --all              # all .issues/ dirs + the named store
   issue admin reindex --dry-run          # preview: scan + counts, no writes
   issue admin reindex --json             # machine-readable counts

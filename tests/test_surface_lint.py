@@ -133,48 +133,24 @@ class RealTreeTests(unittest.TestCase):
                     for row in self.registry["positionals"]}
         self.assertEqual(sorted(declared - set(uses)), [])
 
-    def test_store_backed_issue_checks_pass(self):
-        """Waiver owners open, exemption decisions present, per the store.
-
-        Skipped rather than failed without a store: the lint must stay
-        usable in a tree with no store attached, and these are the checks
-        that cannot be answered from the repo alone.
-        """
-        sys.path.insert(0, str(REPO_ROOT / "lib"))
-        from cli import common
-        import storeresolve
-
-        anchor = storeresolve.find_project_anchor()
-        store_root = common.resolve_store_root(anchor, None)
-        if not store_root or not Path(store_root).is_dir():
-            self.skipTest("no issue store resolved from this tree")
-        root = Path(store_root)
-
-        def status_of(issue_id):
-            path = root / issue_id.split("-")[0] / f"{issue_id}.md"
-            if not path.is_file():
-                return None
-            for line in path.read_text(encoding="utf-8").splitlines():
-                if line.startswith("status:"):
-                    return line.split(":", 1)[1].strip()
-            return None
-
-        unwaived, _ = surface_lint.lint(
-            self.manifest, self.registry, issue_status=status_of)
-        offenders = sorted(f.key for f in unwaived
-                           if f.key.startswith("closed-waiver-issue:"))
-        self.assertEqual(offenders, [])
-        provenance = sorted(
-            f.key for f in unwaived
-            if f.key.startswith("unknown-exemption-decision:"))
-        self.assertEqual(provenance, [],
-                         "an exemption records a decision issue the store "
-                         "does not have")
-        unowned = sorted(f.key for f in unwaived
-                         if f.key.startswith("unowned-unenforced:"))
-        self.assertEqual(unowned, [],
-                         "an `unenforced` entry rests its ownership on a "
-                         "closed or missing issue (IM-282)")
+    def test_store_backed_half_runs_in_make_surface_lint(self):
+        """The store-backed checks (waiver owners open, exemption decisions
+        present, unenforced owners open) are not run by `make test`: their
+        verdict depends on live store contents, not the tree, so a hermetic
+        suite cannot give it (IM-363). Their authoritative run is
+        `make surface-lint`, which must keep passing --check-issues; the
+        check logic itself is covered here by the issue_status fixtures."""
+        makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+        recipe = re.search(r"^surface-lint:.*\n\t(.+)$", makefile, re.M)
+        self.assertIsNotNone(recipe, "Makefile has no surface-lint target")
+        self.assertIn("--check-issues", recipe.group(1))
+        ceremony = (REPO_ROOT / "docs" / "release-ceremony.md").read_text(
+            encoding="utf-8")
+        steps = re.search(r"^1\. (.+)$", ceremony, re.M)
+        self.assertIsNotNone(steps)
+        self.assertIn("make surface-lint", steps.group(1),
+                      "the release ceremony's first step must run the "
+                      "store-backed lint on every release")
 
     def test_lint_is_deterministic(self):
         first, _ = surface_lint.lint(self.manifest, self.registry)
@@ -1090,7 +1066,7 @@ class UnenforcedOwnerTests(unittest.TestCase):
         Resolving EVERY issue as done must produce exactly one finding per
         issue named by an entry without `enforced_by` -- proving the check
         reads the committed table (not just fixtures), while the real
-        store-backed verdict lives in RealTreeTests.
+        store-backed verdict lives in `make surface-lint`.
         """
         registry = copy.deepcopy(self.base_registry)
         expected = {

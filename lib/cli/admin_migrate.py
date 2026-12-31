@@ -101,9 +101,9 @@ Exit codes:
   3   concurrent-edit (per-issue lock acquisition timeout)
 
 Examples:
-  issue admin migrate --project ~/projects/myrepo --dry-run
-  ISSUE_STORE_ROOT=~/issues-store \\
-      issue admin migrate --project ~/projects/myrepo
+  issue admin migrate --project /path/to/repo --dry-run
+  ISSUE_STORE_ROOT=/path/to/store \\
+      issue admin migrate --project /path/to/repo
   issue admin migrate --project /path/to/repo --prefix MP --json
   issue admin migrate --project /path/to/repo \\
       --message "feat: migrate foo to store (FOO-001..FOO-042)"

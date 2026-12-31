@@ -10,7 +10,7 @@
 #      (subdirectories, renamed files, skill staging, etc.).
 #   3. Write scripts/gen-formula to emit your Homebrew formula on stdout.
 
-# Makefile-template-schema: 20
+# Makefile-template-schema: 21
 
 # VERSION resolution: three-case ladder, picked in order.
 #   1. HEAD_TAG        -- HEAD is exactly on a tag (production build).

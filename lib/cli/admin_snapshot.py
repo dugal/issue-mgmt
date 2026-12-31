@@ -88,7 +88,7 @@ Examples:
   issue admin snapshot
   issue admin snapshot --dry-run           # preview the pending set
   issue admin snapshot --commit-timeout 30
-  issue admin snapshot --store /Users/me/issues-store
+  issue admin snapshot --store /path/to/store
   issue admin snapshot --json
   ISSUE_STORE_ROOT=/path/to/store issue admin snapshot
 """

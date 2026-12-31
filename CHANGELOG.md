@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+## [v3.12.1] - 2026-12-31
+
+### Changed
+- `docs/usage-patterns.md` Pattern 3 runs a phase with release-mgmt's
+  `phase-runner` (v2.31.0+): `phase-runner dispatch` claims, runs, and tests
+  every ready member, the host decides each PR, and `phase-runner land`
+  lands the approved ones into the phase branch. The doc now covers only the
+  decisions and checks the tools leave to the host and operator. Dispatch
+  settings move from `.publish.yaml` to a new `.dispatch.yaml`, which also
+  declares how a conflicting `docs/cli-surface.json` is regenerated, and
+  the sandbox prompt addendum moves to `.dispatch/prompt-addendum.md`
+  (IM-357)
+
+### Fixed
+- `make test` passes in release-mgmt's reduced host-test environment
+  (`land-issues`, which points `ISSUE_STORE_ROOT` at an empty directory):
+  the one test that read the live issue store is gone, so the suite no
+  longer depends on what any store holds. Its checks (waiver owners still
+  open, exemption decisions present) run in `make surface-lint`, which the
+  release ceremony now runs on every release rather than only when the CLI
+  surface changed. The sandbox test baseline is now no skips (IM-363)
+- The `--help` examples of `issue admin reindex`, `reap`, `migrate`, and
+  `snapshot` use neutral placeholders (`/path/to/store`, `/path/to/repo`,
+  `path/to/.issues/`) instead of one workspace's directory layout, which had
+  already gone stale once. The live-corpus check in
+  `tests/verification/validate-issue.sh` defaults to `~/projects` and
+  follows it when it is a symlink, so it validates the corpus again instead
+  of finding no files (IM-367)
+
 ## [v3.12.0] - 2026-12-08
 
 ### Added

@@ -1665,15 +1665,15 @@
     },
     {
       "clause": "surface.semantic-uniformity",
-      "issue": "IM-362",
+      "issue": "IM-342",
       "key": "verb-parity:--append-file@issue create",
-      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not. Moved from IM-362 to IM-342 at phase planning (2026-12-08): IM-342 lands --append-section / --prepend-section on both verbs and retires edit's selector ops, which resolves this finding."
     },
     {
       "clause": "surface.semantic-uniformity",
-      "issue": "IM-362",
+      "issue": "IM-342",
       "key": "verb-parity:--append@issue create",
-      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not. Moved from IM-362 to IM-342 at phase planning (2026-12-08): IM-342 lands --append-section / --prepend-section on both verbs and retires edit's selector ops, which resolves this finding."
     },
     {
       "clause": "surface.semantic-uniformity",
@@ -1683,15 +1683,15 @@
     },
     {
       "clause": "surface.semantic-uniformity",
-      "issue": "IM-362",
+      "issue": "IM-342",
       "key": "verb-parity:--prepend-file@issue create",
-      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not. Moved from IM-362 to IM-342 at phase planning (2026-12-08): IM-342 lands --append-section / --prepend-section on both verbs and retires edit's selector ops, which resolves this finding."
     },
     {
       "clause": "surface.semantic-uniformity",
-      "issue": "IM-362",
+      "issue": "IM-342",
       "key": "verb-parity:--prepend@issue create",
-      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not; IM-362 adds it or records a parity exemption."
+      "note": "Backfill finding (IM-341): edit offers this authoring operation and create does not. Moved from IM-362 to IM-342 at phase planning (2026-12-08): IM-342 lands --append-section / --prepend-section on both verbs and retires edit's selector ops, which resolves this finding."
     },
     {
       "clause": "surface.semantic-uniformity",

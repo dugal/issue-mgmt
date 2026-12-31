@@ -68,7 +68,7 @@ Examples:
   issue admin reap
   issue admin reap --dry-run
   issue admin reap --prefix IM,LI --json
-  issue admin reap --store ~/personal/issues-store --no-reindex
+  issue admin reap --store /path/to/store --no-reindex
 """
 _EPILOG += common.CAPABILITY_EPILOG
 
